@@ -409,10 +409,17 @@
 			['Your time', timeLabel(pv.sessions[0], state.tz) + ', ' + zoneName(pv.sessions[0])],
 			['Price', money() ? money() + ' (one payment for the whole plan)' : 'One payment']
 		];
-		rows.forEach(function (r) { var p = el('p', { 'class': 'fwh-sb-sumrow' }); p.appendChild(el('strong', null, r[0] + ': ')); p.appendChild(document.createTextNode(r[1])); box.appendChild(p); });
+		var dl = el('dl', { 'class': 'fwh-sb-sumlist' });
+		rows.forEach(function (r) {
+			var item = el('div', { 'class': 'fwh-sb-sumrow' + (r[0] === 'Price' ? ' is-price' : '') });
+			item.appendChild(el('dt', null, r[0]));
+			item.appendChild(el('dd', null, r[1]));
+			dl.appendChild(item);
+		});
+		box.appendChild(dl);
 		if (timeShifts(pv.sessions)) { box.appendChild(el('p', { 'class': 'fwh-sb-hint fwh-sb-shift' }, 'Times may shift by one hour after a clock change in Canada.')); }
 		els.form.appendChild(box);
-		els.form.appendChild(el('h3', null, 'Your details'));
+		els.form.appendChild(el('h3', { 'class': 'fwh-sb-details-title' }, 'Your details'));
 		var form = el('form', { novalidate: 'novalidate' });
 		form.appendChild(field('fwh-sb-name', 'Full name', 'text', { autocomplete: 'name', maxlength: '190' }));
 		form.appendChild(field('fwh-sb-email', 'Email', 'email', { autocomplete: 'email', maxlength: '190' }));
