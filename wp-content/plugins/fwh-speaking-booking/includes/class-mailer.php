@@ -43,20 +43,38 @@ class Mailer {
 		} catch ( \Exception $e ) {
 			$zone = Time::toronto();
 		}
-		$local = ( new \DateTimeImmutable( $b->start_utc, Time::utc() ) )->setTimezone( $zone );
-		$html  = self::render(
+		$sessions = Bookings::sessions_of( (int) $b->id );
+		$rows_stu = array();
+		$rows_tr  = array();
+		foreach ( $sessions as $se ) {
+			if ( 'cancelled' === $se->status ) {
+				continue;
+			}
+			$at         = new \DateTimeImmutable( $se->start_utc, Time::utc() );
+			$loc        = $at->setTimezone( $zone );
+			$tor        = $at->setTimezone( Time::toronto() );
+			$rows_stu[] = array( 'seq' => (int) $se->seq, 'date' => $loc->format( 'D, j M Y' ), 'time' => $loc->format( 'g:i A' ) . ' ' . $loc->format( 'T' ) );
+			$rows_tr[]  = array( 'seq' => (int) $se->seq, 'date' => $tor->format( 'D, j M Y' ), 'time' => $tor->format( 'g:i A' ) . ' ' . $tor->format( 'T' ) );
+		}
+		$plan = array(
+			'b'         => $b,
+			'plan_name' => (string) Settings::get( 'plan_name' ),
+			'start'     => Time::pretty_date( (string) $b->plan_start_date ),
+			'end'       => Time::pretty_date( (string) $b->plan_end_date ),
+			'count'     => count( $rows_stu ),
+		);
+		$html = self::render(
 			'email-student',
-			array(
-				'b'        => $b,
-				'when'     => $local->format( 'l, j F Y \a\t g:i A' ),
-				'zone'     => $zone->getName() . ' (' . $local->format( 'T' ) . ')',
+			$plan + array(
+				'rows'     => $rows_stu,
+				'zone'     => $zone->getName(),
 				'duration' => (int) Settings::get( 'duration' ),
 				'duration_label' => Shortcode::duration_label(),
 				'contact'  => $contact,
 				'whatsapp' => (string) Settings::get( 'contact_whatsapp' ),
 			)
 		);
-		if ( ! wp_mail( $b->student_email, 'Your French speaking session is confirmed (' . $b->ref . ')', $html, $headers ) ) {
+		if ( ! wp_mail( $b->student_email, 'Your ' . $plan['plan_name'] . ' is confirmed (' . $b->ref . ')', $html, $headers ) ) {
 			$ok = false;
 			Log::error( 'Student email failed for ' . $b->ref . ' (check the site mail / SMTP setup)' );
 		}
@@ -69,12 +87,12 @@ class Mailer {
 			}
 			$html = self::render(
 				'email-trainer',
-				array(
-					'b'    => $b,
-					'when' => Time::utc_to_toronto( $b->start_utc, 'l, j F Y \a\t g:i A T' ),
+				$plan + array(
+					'rows'         => $rows_tr,
+					'show_contact' => (bool) Settings::get( 'trainer_sees_contact' ),
 				)
 			);
-			if ( ! wp_mail( $trainer->email, 'New speaking session: ' . $b->student_name . ' (' . $b->ref . ')', $html, $th ) ) {
+			if ( ! wp_mail( $trainer->email, 'New speaking plan: ' . $b->student_name . ' (' . $b->ref . ')', $html, $th ) ) {
 				$ok = false;
 				Log::error( 'Trainer email failed for ' . $b->ref . ' (check the site mail / SMTP setup)' );
 			}

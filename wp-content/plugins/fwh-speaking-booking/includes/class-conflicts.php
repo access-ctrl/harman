@@ -11,15 +11,20 @@ defined( 'ABSPATH' ) || exit;
 
 class Conflicts {
 
-	/** @return object[] Upcoming paid bookings for the trainer. */
+	/**
+	 * Upcoming booked sessions of the trainer, each with its plan reference and student name.
+	 *
+	 * @return object[]
+	 */
 	private static function upcoming( int $trainer_id ): array {
 		global $wpdb;
-		$t = Schema::table( 'bookings' );
-		return $wpdb->get_results( $wpdb->prepare( "SELECT ref, student_name, start_utc, end_utc FROM {$t} WHERE trainer_id = %d AND status = 'paid' AND end_utc > %s ORDER BY start_utc", $trainer_id, Time::now_utc() ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$st = Schema::table( 'sessions' );
+		$bk = Schema::table( 'bookings' );
+		return $wpdb->get_results( $wpdb->prepare( "SELECT s.seq, s.start_utc, s.end_utc, b.ref, b.student_name, b.sessions_count FROM {$st} s JOIN {$bk} b ON b.id = s.booking_id WHERE s.trainer_id = %d AND s.status = 'booked' AND b.status = 'paid' AND s.end_utc > %s ORDER BY s.start_utc", $trainer_id, Time::now_utc() ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 
 	/**
-	 * Paid bookings that would fall outside the proposed weekly hours.
+	 * Booked sessions that would fall outside the proposed weekly hours.
 	 *
 	 * @param array $rows [ [weekday, 'HH:MM', 'HH:MM'], ... ]
 	 * @return object[]
@@ -27,12 +32,10 @@ class Conflicts {
 	public static function hours( int $trainer_id, array $rows ): array {
 		$bad = array();
 		foreach ( self::upcoming( $trainer_id ) as $b ) {
-			$start = new \DateTimeImmutable( $b->start_utc, Time::utc() );
-			$end   = new \DateTimeImmutable( $b->end_utc, Time::utc() );
-			$s     = $start->setTimezone( Time::toronto() );
-			$e     = $end->setTimezone( Time::toronto() );
-			$day   = (int) $s->format( 'N' );
-			$ok    = false;
+			$s   = ( new \DateTimeImmutable( $b->start_utc, Time::utc() ) )->setTimezone( Time::toronto() );
+			$e   = ( new \DateTimeImmutable( $b->end_utc, Time::utc() ) )->setTimezone( Time::toronto() );
+			$day = (int) $s->format( 'N' );
+			$ok  = false;
 			if ( $s->format( 'Y-m-d' ) === $e->format( 'Y-m-d' ) ) {
 				foreach ( $rows as $r ) {
 					if ( $r[0] === $day && $r[1] <= $s->format( 'H:i' ) && $e->format( 'H:i' ) <= $r[2] ) {
@@ -48,21 +51,21 @@ class Conflicts {
 		return $bad;
 	}
 
-	/** Paid bookings that overlap the proposed block. */
+	/** Booked sessions that overlap the proposed block. */
 	public static function block( int $trainer_id, string $start_utc, string $end_utc ): array {
 		return array_values( array_filter( self::upcoming( $trainer_id ), static fn( $b ) => $b->start_utc < $end_utc && $b->end_utc > $start_utc ) );
 	}
 
-	/** Human message naming the conflicting bookings. */
-	public static function message( array $bookings, string $what ): string {
+	/** Human message naming the plan and the date of each conflicting session. */
+	public static function message( array $sessions, string $what ): string {
 		$names = array();
-		foreach ( array_slice( $bookings, 0, 3 ) as $b ) {
-			$names[] = sprintf( '%s (%s, %s)', $b->ref, $b->student_name, Time::utc_to_toronto( $b->start_utc, 'D j M, H:i' ) );
+		foreach ( array_slice( $sessions, 0, 3 ) as $b ) {
+			$names[] = sprintf( 'plan %s (%s), session %d of %d on %s', $b->ref, $b->student_name, (int) $b->seq, (int) $b->sessions_count, Time::utc_to_toronto( $b->start_utc, 'D j M Y, H:i' ) );
 		}
-		$more = count( $bookings ) > 3 ? sprintf( /* translators: %d: number */ __( ' and %d more', 'fwh-speaking-booking' ), count( $bookings ) - 3 ) : '';
+		$more = count( $sessions ) > 3 ? sprintf( /* translators: %d: number */ __( ' and %d more sessions', 'fwh-speaking-booking' ), count( $sessions ) - 3 ) : '';
 		return sprintf(
-			/* translators: 1: what is being changed, 2: booking list */
-			__( 'Not saved: %1$s would conflict with a paid booking: %2$s%3$s. Ask the coordinator to cancel it first.', 'fwh-speaking-booking' ),
+			/* translators: 1: what is being changed, 2: session list */
+			__( 'Not saved: %1$s would conflict with a booked session: %2$s%3$s. Ask the coordinator to cancel that session first.', 'fwh-speaking-booking' ),
 			$what,
 			implode( '; ', $names ),
 			$more

@@ -17,6 +17,26 @@ class Admin_Bookings {
 	public function init(): void {
 		add_action( 'admin_post_fwh_sb_cancel_booking', array( $this, 'handle_cancel' ) );
 		add_action( 'admin_post_fwh_sb_resend_emails', array( $this, 'handle_resend' ) );
+		add_action( 'admin_post_fwh_sb_cancel_session', array( $this, 'handle_cancel_session' ) );
+	}
+
+	public function handle_cancel_session(): void {
+		if ( ! $this->allowed() ) {
+			wp_die( esc_html__( 'You do not have permission to do this.', 'fwh-speaking-booking' ), 403 );
+		}
+		check_admin_referer( 'fwh_sb_cancel_session' );
+		$id  = isset( $_POST['session_id'] ) ? absint( $_POST['session_id'] ) : 0;
+		$res = $id ? Bookings::cancel_session( $id ) : 'not_cancellable';
+		if ( 'cancelled' === $res ) {
+			Notice::add( 'success', __( 'Session cancelled and removed from the calendar. No email was sent.', 'fwh-speaking-booking' ) );
+		} elseif ( 'cancelled_event_failed' === $res ) {
+			Notice::add( 'error', __( 'Session cancelled, but it could not be removed from the Google Calendar. Please delete that date from the trainer\'s calendar by hand.', 'fwh-speaking-booking' ) );
+		} else {
+			Notice::add( 'error', __( 'That session cannot be cancelled.', 'fwh-speaking-booking' ) );
+		}
+		$back = wp_get_referer();
+		wp_safe_redirect( $back ? $back : add_query_arg( 'page', self::PAGE, admin_url( 'admin.php' ) ) );
+		exit;
 	}
 
 	public function handle_resend(): void {
@@ -71,8 +91,8 @@ class Admin_Bookings {
 		$paged   = isset( $_GET['paged'] ) ? max( 1, absint( $_GET['paged'] ) ) : 1;
 		// phpcs:enable
 		$tabs = array(
-			'upcoming'  => __( 'Upcoming', 'fwh-speaking-booking' ),
-			'past'      => __( 'Past', 'fwh-speaking-booking' ),
+			'upcoming'  => __( 'Active', 'fwh-speaking-booking' ),
+			'past'      => __( 'Completed', 'fwh-speaking-booking' ),
 			'held'      => __( 'Held / Expired', 'fwh-speaking-booking' ),
 			'cancelled' => __( 'Cancelled', 'fwh-speaking-booking' ),
 		);
@@ -128,30 +148,58 @@ class Admin_Bookings {
 		submit_button( __( 'Filter', 'fwh-speaking-booking' ), 'secondary', '', false );
 		echo '</form>';
 
+		// Every session of the plans on this page, in one query.
+		$sessions = array();
+		if ( $res['rows'] ) {
+			global $wpdb;
+			$ids  = array_map( static fn( $r ) => (int) $r->id, $res['rows'] );
+			$in   = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+			$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . Schema::table( 'sessions' ) . " WHERE booking_id IN ({$in}) ORDER BY booking_id, seq", $ids ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+			foreach ( $rows as $r ) {
+				$sessions[ (int) $r->booking_id ][] = $r;
+			}
+		}
+
 		echo '<table class="widefat striped fwh-sb-bookings"><thead><tr>';
-		foreach ( array( 'Ref', 'Student', 'Email', 'Phone', 'Trainer', 'Toronto time', 'Status', 'Meet link', 'Meet status', '' ) as $h ) {
+		foreach ( array( 'Ref', 'Student', 'Email', 'Phone', 'Trainer', 'Plan', 'Sessions', 'Status', 'Meet link', 'Meet status', '' ) as $h ) {
 			echo '<th>' . esc_html( $h ) . '</th>';
 		}
 		echo '</tr></thead><tbody>';
 		if ( ! $res['rows'] ) {
-			echo '<tr><td colspan="10">' . esc_html__( 'No bookings found.', 'fwh-speaking-booking' ) . '</td></tr>';
+			echo '<tr><td colspan="11">' . esc_html__( 'No plans found.', 'fwh-speaking-booking' ) . '</td></tr>';
 		}
+		$now = Time::now_utc();
 		foreach ( $res['rows'] as $b ) {
+			$list   = $sessions[ (int) $b->id ] ?? array();
+			$booked = count( array_filter( $list, static fn( $x ) => 'booked' === $x->status ) );
 			echo '<tr><td>' . esc_html( $b->ref ) . '</td><td>' . esc_html( $b->student_name ) . '</td><td>' . esc_html( $b->student_email ) . '</td><td>' . esc_html( $b->student_phone ) . '</td><td>' . esc_html( (string) $b->trainer_name ) . '</td>';
-			echo '<td>' . esc_html( Time::utc_to_toronto( $b->start_utc, 'D j M Y, H:i' ) ) . '</td><td>' . esc_html( ucfirst( $b->status ) ) . '</td><td>';
+			echo '<td>' . esc_html( Time::pretty_date( (string) $b->plan_start_date ) . ' to ' . Time::pretty_date( (string) $b->plan_end_date ) ) . '<br><small>' . esc_html( substr( (string) $b->slot_time, 0, 5 ) ) . ' Toronto</small></td>';
+			echo '<td>' . esc_html( sprintf( '%d of %d', $booked, (int) $b->sessions_count ) ) . '</td><td>' . esc_html( ucfirst( $b->status ) ) . '</td><td>';
 			echo $b->meet_link ? '<a target="_blank" rel="noopener noreferrer" href="' . esc_url( $b->meet_link ) . '">' . esc_html__( 'Open', 'fwh-speaking-booking' ) . '</a>' : '&mdash;'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 			echo '</td><td>' . esc_html( $b->meet_status );
-			if ( 'paid' === $b->status && 'ok' === $b->meet_status ) {
-				echo ' ' . $this->action_form( 'fwh_sb_resend_emails', 'fwh_sb_resend_emails', (int) $b->id, __( 'Resend emails', 'fwh-speaking-booking' ), __( 'Send the confirmation emails to the student and trainer again?', 'fwh-speaking-booking' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in action_form().
-			}
 			if ( 'paid' === $b->status && 'ok' !== $b->meet_status ) {
 				echo ' ' . $this->action_form( 'fwh_sb_retry_meet', 'fwh_sb_retry_meet', (int) $b->id, __( 'Retry Meet link', 'fwh-speaking-booking' ), '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in action_form().
 			}
+			if ( 'paid' === $b->status && 'ok' === $b->meet_status ) {
+				echo ' ' . $this->action_form( 'fwh_sb_resend_emails', 'fwh_sb_resend_emails', (int) $b->id, __( 'Resend emails', 'fwh-speaking-booking' ), __( 'Send the confirmation emails to the student and trainer again?', 'fwh-speaking-booking' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in action_form().
+			}
 			echo '</td><td>';
 			if ( in_array( $b->status, array( 'paid', 'held' ), true ) ) {
-				echo $this->action_form( 'fwh_sb_cancel_booking', 'fwh_sb_cancel_booking', (int) $b->id, __( 'Cancel', 'fwh-speaking-booking' ), __( 'Cancel this booking? The calendar event will be deleted and the time slot freed. No email is sent.', 'fwh-speaking-booking' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in action_form().
+				echo $this->action_form( 'fwh_sb_cancel_booking', 'fwh_sb_cancel_booking', (int) $b->id, __( 'Cancel plan', 'fwh-speaking-booking' ), __( 'Cancel the whole plan? Every remaining session is cancelled and the calendar event is deleted. No email is sent.', 'fwh-speaking-booking' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in action_form().
 			}
 			echo '</td></tr>';
+			if ( $list ) {
+				echo '<tr class="fwh-sb-sessions-row"><td colspan="11"><details><summary>' . esc_html( sprintf( /* translators: 1: ref, 2: number of sessions */ __( 'Sessions of %1$s (%2$d)', 'fwh-speaking-booking' ), $b->ref, count( $list ) ) ) . '</summary>';
+				echo '<table class="widefat striped" style="max-width:640px;margin:8px 0"><thead><tr><th>#</th><th>Date (Toronto)</th><th>Time</th><th>Status</th><th></th></tr></thead><tbody>';
+				foreach ( $list as $x ) {
+					echo '<tr><td>' . esc_html( (string) $x->seq ) . '</td><td>' . esc_html( Time::utc_to_toronto( $x->start_utc, 'D j M Y' ) ) . '</td><td>' . esc_html( Time::utc_to_toronto( $x->start_utc, 'H:i' ) ) . '</td><td>' . esc_html( ucfirst( $x->status ) ) . '</td><td>';
+					if ( in_array( $x->status, array( 'booked', 'held' ), true ) && $x->start_utc > $now && in_array( $b->status, array( 'paid', 'held' ), true ) ) {
+						echo $this->session_form( (int) $x->id, (int) $x->seq ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in session_form().
+					}
+					echo '</td></tr>';
+				}
+				echo '</tbody></table></details></td></tr>';
+			}
 		}
 		echo '</tbody></table>';
 
@@ -169,6 +217,15 @@ class Admin_Bookings {
 			) . '</div></div>';
 		}
 		echo '</div>';
+	}
+
+	private function session_form( int $session_id, int $seq ): string {
+		$confirm = sprintf( /* translators: %d: session number */ __( 'Cancel session %d only? It is removed from the calendar. No email is sent.', 'fwh-speaking-booking' ), $seq );
+		$html    = '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:inline" onsubmit="return confirm(\'' . esc_js( $confirm ) . '\')">';
+		$html   .= wp_nonce_field( 'fwh_sb_cancel_session', '_wpnonce', true, false );
+		$html   .= '<input type="hidden" name="action" value="fwh_sb_cancel_session"><input type="hidden" name="session_id" value="' . esc_attr( (string) $session_id ) . '">';
+		$html   .= '<button class="button-link button-link-delete">' . esc_html__( 'Cancel this session', 'fwh-speaking-booking' ) . '</button></form>';
+		return $html;
 	}
 
 	private function action_form( string $action, string $nonce, int $id, string $label, string $confirm ): string {

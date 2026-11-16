@@ -113,21 +113,34 @@ class Meet_Service {
 		if ( '' === $link ) {
 			return 'Meet link still pending';
 		}
+		self::reconcile_instances( $b, $conn, $event_id );
 		self::finish( $b, $link, $owner, $trainer );
 		return true;
 	}
 
+	/**
+	 * One recurring event for the whole plan: first session as Toronto local time, Monday to Saturday until the
+	 * last session. Dates skipped by a global block are removed afterwards in reconcile_instances().
+	 */
 	private static function event_body( object $b, object $trainer, bool $fallback ): array {
-		// The student is not added as a guest: the trainer must not see the student's email. The student asks to join and the trainer admits them.
+		$sessions = Bookings::sessions_of( (int) $b->id );
+		$first    = $sessions ? $sessions[0] : (object) array( 'start_utc' => $b->start_utc, 'end_utc' => $b->start_utc );
+		$last     = $sessions ? $sessions[ count( $sessions ) - 1 ] : $first;
+		// By default the student is not a guest, so the trainer never sees the student's email: the student asks to join.
 		$attendees = array();
+		if ( Settings::get( 'trainer_sees_contact' ) ) {
+			$attendees[] = array( 'email' => $b->student_email, 'displayName' => $b->student_name );
+		}
 		if ( $fallback && is_email( $trainer->google_email ?: $trainer->email ) ) {
 			$attendees[] = array( 'email' => $trainer->google_email ?: $trainer->email );
 		}
+		$until = ( new \DateTimeImmutable( $last->start_utc, Time::utc() ) )->format( 'Ymd\THis\Z' );
 		return array(
-			'summary'        => 'French Speaking Session - ' . $b->student_name,
+			'summary'        => 'French Speaking Plan - ' . $b->student_name,
 			'description'    => "Booking ref: {$b->ref}",
-			'start'          => array( 'dateTime' => Availability::to_iso( $b->start_utc ), 'timeZone' => 'UTC' ),
-			'end'            => array( 'dateTime' => Availability::to_iso( $b->end_utc ), 'timeZone' => 'UTC' ),
+			'start'          => array( 'dateTime' => Time::utc_to_toronto( $first->start_utc, 'Y-m-d\TH:i:s' ), 'timeZone' => 'America/Toronto' ),
+			'end'            => array( 'dateTime' => Time::utc_to_toronto( $first->end_utc, 'Y-m-d\TH:i:s' ), 'timeZone' => 'America/Toronto' ),
+			'recurrence'     => array( 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA;UNTIL=' . $until ),
 			'attendees'      => $attendees,
 			'conferenceData' => array(
 				'createRequest' => array(
@@ -136,6 +149,44 @@ class Meet_Service {
 				),
 			),
 		);
+	}
+
+	/**
+	 * Remove instances that fall on skipped dates (global blocks), then check the instance count equals the number
+	 * of sessions. A mismatch is logged and the coordinator is emailed, but the student email is not blocked.
+	 */
+	private static function reconcile_instances( object $b, int $conn, string $event_id ): void {
+		$want = array();
+		foreach ( Bookings::sessions_of( (int) $b->id ) as $s ) {
+			if ( 'cancelled' !== $s->status ) {
+				$want[ $s->start_utc ] = true;
+			}
+		}
+		$list = Google_Client::instances( $conn, $event_id );
+		if ( is_wp_error( $list ) ) {
+			Log::error( 'Could not list the calendar instances for ' . $b->ref );
+			Notify::coordinator( 'Calendar check failed for ' . $b->ref, "The recurring event for plan {$b->ref} was created, but its instances could not be listed to check them. Please open the trainer's calendar and check the dates." );
+			return;
+		}
+		$kept = 0;
+		foreach ( $list as $i ) {
+			if ( isset( $want[ $i['start_utc'] ] ) ) {
+				++$kept;
+				continue;
+			}
+			$res = Google_Client::delete_instance( $conn, $i['id'] );
+			if ( is_wp_error( $res ) ) {
+				Log::error( 'Could not delete a skipped calendar instance for ' . $b->ref );
+				++$kept; // Still on the calendar, so it counts against the check below.
+			}
+		}
+		if ( $kept !== count( $want ) ) {
+			Log::error( sprintf( 'Calendar instance count %d does not match %d sessions for %s', $kept, count( $want ), $b->ref ) );
+			Notify::coordinator(
+				'Calendar dates do not match for ' . $b->ref,
+				sprintf( "Plan %s has %d sessions but the recurring calendar event has %d instances. The student has still been emailed. Please check the trainer's calendar.", $b->ref, count( $want ), $kept )
+			);
+		}
 	}
 
 	private static function finish( object $b, string $link, string $owner, object $trainer ): void {

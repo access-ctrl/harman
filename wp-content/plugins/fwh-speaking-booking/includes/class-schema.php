@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	public const DB_VERSION = '1';
+	public const DB_VERSION = '2';
 
 	public static function table( string $name ): string {
 		global $wpdb;
@@ -96,6 +96,10 @@ class Schema {
   meet_link varchar(255) DEFAULT NULL,
   meet_status varchar(8) NOT NULL DEFAULT 'none',
   meet_attempts tinyint(3) unsigned NOT NULL DEFAULT 0,
+  plan_start_date date DEFAULT NULL,
+  plan_end_date date DEFAULT NULL,
+  slot_time time DEFAULT NULL,
+  sessions_count int(11) NOT NULL DEFAULT 0,
   created_utc datetime NOT NULL,
   updated_utc datetime NOT NULL,
   PRIMARY KEY  (id),
@@ -103,6 +107,22 @@ class Schema {
   UNIQUE KEY stripe_session_id (stripe_session_id),
   KEY trainer_start (trainer_id,start_utc),
   KEY status_hold (status,hold_expires_utc)
+) {$c};"
+		);
+
+		$t = self::table( 'sessions' );
+		dbDelta(
+			"CREATE TABLE {$t} (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  booking_id bigint(20) unsigned NOT NULL,
+  trainer_id bigint(20) unsigned NOT NULL,
+  start_utc datetime NOT NULL,
+  end_utc datetime NOT NULL,
+  status varchar(10) NOT NULL DEFAULT 'held',
+  seq int(11) NOT NULL DEFAULT 1,
+  PRIMARY KEY  (id),
+  KEY trainer_start (trainer_id,start_utc),
+  KEY booking_id (booking_id)
 ) {$c};"
 		);
 

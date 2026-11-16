@@ -14,11 +14,12 @@
 	};
 
 	var state = {
-		slots: [],          // UTC ISO strings
-		tz: detectTz(),
+		days: {},           // Toronto start date 'YYYY-MM-DD' -> [ { t: 'HH:MM' Toronto, utc: ISO of the first session } ]
+		tz: detectTz(),     // the visitor's own time zone, used to show times
 		monthKey: null,     // 'YYYY-MM'
-		day: null,          // 'YYYY-MM-DD' in state.tz
-		slot: null,         // ISO string
+		day: null,          // chosen Toronto start date
+		slot: null,         // chosen { t, utc }
+		preview: null,      // server summary of the plan for the chosen start date and time
 		enter: {},          // which blocks animate in on the next render
 		pop: false          // animate the newly selected day/time
 	};
@@ -30,9 +31,8 @@
 		var tz = '';
 		try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { tz = ''; }
 		tz = ALIASES[tz] || tz;
-		if (!cfg.timezones) { return 'America/Toronto'; } // Remote mode: the list arrives with the config.
-		if (cfg.timezones.indexOf(tz) === -1 && cfg.tzAliases && cfg.tzAliases[tz]) { tz = cfg.tzAliases[tz]; }
-		return cfg.timezones.indexOf(tz) !== -1 ? tz : (cfg.homeTz || 'America/Toronto'); // Outside Canada: start on Toronto.
+		try { new Intl.DateTimeFormat(undefined, { timeZone: tz }); } catch (e) { tz = ''; }
+		return tz || 'America/Toronto';
 	}
 
 	function fmt(key, tz, opts) {
@@ -119,55 +119,47 @@
 		for (var from = cfg.from; from <= cfg.to; from = addDays(from, 31)) {
 			var to = addDays(from, 30);
 			if (to > cfg.to) { to = cfg.to; }
-			calls.push(api('slots?from=' + from + '&to=' + to));
+			calls.push(api('plan-availability?from=' + from + '&to=' + to));
 		}
 		return Promise.all(calls).then(function (results) {
-			var all = [];
+			var all = {};
 			results.forEach(function (res) {
-				Object.keys(res.days || {}).forEach(function (d) { all = all.concat(res.days[d]); });
+				Object.keys(res.days || {}).forEach(function (d) { all[d] = res.days[d]; });
 			});
-			all.sort();
 			return all;
 		});
+	}
+
+	/** Longer label for a Toronto start date such as 'Mon 23 Nov 2026'. */
+	function dateLabel(ymd) {
+		var p = ymd.split('-');
+		return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])));
+	}
+	function zoneName(iso) {
+		var abbr = '';
+		try {
+			var parts = new Intl.DateTimeFormat('en', { timeZone: state.tz, timeZoneName: 'short' }).formatToParts(new Date(iso));
+			parts.forEach(function (x) { if (x.type === 'timeZoneName') { abbr = x.value; } });
+		} catch (e) { abbr = ''; }
+		return state.tz.replace(/_/g, ' ') + (abbr ? ' (' + abbr + ')' : '');
 	}
 
 	function build() {
 		clear(body);
 		els.steps = el('ol', { 'class': 'fwh-sb-steps', 'aria-label': 'Booking progress' });
-		['Day', 'Time', 'Details'].forEach(function (label, i) {
+		['Start date', 'Time', 'Details'].forEach(function (label, i) {
 			var li = el('li', null);
 			li.appendChild(el('span', { 'class': 'fwh-sb-step-dot', 'aria-hidden': 'true' }, String(i + 1)));
 			li.appendChild(el('span', { 'class': 'fwh-sb-step-label' }, label));
 			els.steps.appendChild(li);
 		});
 		body.appendChild(els.steps);
-		var tzName = (cfg.tzLabels && cfg.tzLabels[state.tz]) || state.tz.replace(/_/g, ' ');
-		if (cfg.timezones.length < 2) {
-			// One time zone only (Eastern): no selector, just say what the times are in.
-			body.appendChild(el('p', { 'class': 'fwh-sb-tznote' }, 'All times are shown in ' + tzName + '.'));
-		} else {
-			var tzRow = el('div', { 'class': 'fwh-sb-tzrow' });
-			var tzLabel = el('label', { 'for': 'fwh-sb-tz' }, 'Your time zone');
-			els.tz = el('select', { id: 'fwh-sb-tz' });
-			cfg.timezones.forEach(function (z) {
-				var o = el('option', { value: z }, (cfg.tzLabels && cfg.tzLabels[z]) || z.replace(/_/g, ' '));
-				if (z === state.tz) { o.selected = true; }
-				els.tz.appendChild(o);
-			});
-			els.tz.addEventListener('change', function () {
-				state.tz = els.tz.value; state.day = null; state.slot = null; state.monthKey = null;
-				state.enter = { cal: true };
-				render();
-			});
-			tzRow.appendChild(tzLabel); tzRow.appendChild(els.tz);
-			body.appendChild(tzRow);
-		}
-
+		body.appendChild(el('p', { 'class': 'fwh-sb-plan' }, (cfg.planName || 'Monthly Speaking Plan') + ': ' + (cfg.durationLabel || (cfg.duration + ' minutes')) + ', Monday to Saturday, ' + cfg.planDays + ' days. One price, one payment.'));
 		els.status = el('p', { 'class': 'fwh-sb-status', role: 'status' });
 		els.cal = el('div', { 'class': 'fwh-sb-cal' });
 		els.slots = el('div', { 'class': 'fwh-sb-slots' });
 		els.form = el('div', { 'class': 'fwh-sb-form' });
-		// Calendar and times sit side by side on wide screens so a day and its times are visible together.
+		// Calendar and times, one under the other, both full width.
 		els.pick = el('div', { 'class': 'fwh-sb-pick' });
 		els.pick.appendChild(els.cal); els.pick.appendChild(els.slots);
 		[els.status, els.pick, els.form].forEach(function (n) { body.appendChild(n); });
@@ -199,14 +191,7 @@
 		retry.focus();
 	}
 
-	function slotsByDay() {
-		var map = {};
-		state.slots.forEach(function (iso) {
-			var k = dayKey(iso, state.tz);
-			(map[k] = map[k] || []).push(iso);
-		});
-		return map;
-	}
+	function slotsByDay() { return state.days; }
 
 	function updateSteps() {
 		if (!els.steps) { return; }
@@ -238,7 +223,7 @@
 		var days = Object.keys(map).sort();
 		clear(els.cal); clear(els.slots); clear(els.form);
 		if (!days.length) {
-			els.status.textContent = 'No times are available right now. Please check back soon.';
+			els.status.textContent = 'No plan start dates are available right now. Please check back soon.';
 			return;
 		}
 		els.status.textContent = '';
@@ -247,7 +232,7 @@
 		if (!state.monthKey || months.indexOf(state.monthKey) === -1) { state.monthKey = months[0]; }
 		renderCalendar(map, months);
 		if (state.day && map[state.day]) { renderSlots(map[state.day]); }
-		else { els.slots.appendChild(el('p', { 'class': 'fwh-sb-placeholder' }, 'Pick a day to see the available times.')); }
+		else { els.slots.appendChild(el('p', { 'class': 'fwh-sb-placeholder' }, 'Pick a start date to see the available times.')); }
 		if (state.slot) { renderForm(); }
 		finishRender();
 	}
@@ -278,7 +263,7 @@
 			var b = el('button', { type: 'button', 'class': 'fwh-sb-day' + (key === state.day ? ' is-selected' : '') + (key === todayKey() ? ' is-today' : ''), 'data-day': key }, String(d));
 			b.disabled = !has;
 			if (has) {
-				b.setAttribute('aria-label', new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d))) + ', times available');
+				b.setAttribute('aria-label', new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d))) + ', plan can start');
 				b.setAttribute('aria-pressed', key === state.day ? 'true' : 'false');
 				b.setAttribute('tabindex', '-1');
 				b.addEventListener('click', onDay);
@@ -293,7 +278,7 @@
 		els.cal.appendChild(grid);
 	}
 
-	function todayKey() { return dayKey(new Date().toISOString(), state.tz); }
+	function todayKey() { return dayKey(new Date().toISOString(), 'America/Toronto'); }
 
 	function onDayKey(ev) {
 		var step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key];
@@ -317,7 +302,7 @@
 
 	function onDay(ev) {
 		state.day = ev.currentTarget.getAttribute('data-day');
-		state.slot = null;
+		state.slot = null; state.preview = null;
 		state.enter = { slots: true }; state.pop = true;
 		render();
 		var first = els.slots.querySelector('button');
@@ -327,16 +312,16 @@
 
 	function renderSlots(list) {
 		els.slots.appendChild(el('h3', null, 'Available times'));
-		var parts = [cfg.durationLabel || (cfg.duration + ' minutes')];
+		var parts = [cfg.planName || 'Monthly Speaking Plan', cfg.durationLabel || (cfg.duration + ' minutes')];
 		if (money()) { parts.push(money()); }
-		parts.push('times shown in ' + ((cfg.tzLabels && cfg.tzLabels[state.tz]) || state.tz.replace(/_/g, ' ')));
 		els.slots.appendChild(el('p', { 'class': 'fwh-sb-note' }, parts.join(' · ')));
+		els.slots.appendChild(el('p', { 'class': 'fwh-sb-note' }, 'First session on ' + dateLabel(state.day) + ' (Toronto date). Times shown in your time zone: ' + zoneName(list[0].utc) + '.'));
 		// Group long lists into Morning / Afternoon / Evening so a time is quick to find.
 		var groups = [];
-		list.forEach(function (iso) {
-			var name = dayPart(iso, state.tz), g = groups[groups.length - 1];
+		list.forEach(function (e) {
+			var name = dayPart(e.utc, state.tz), g = groups[groups.length - 1];
 			if (!g || g.name !== name) { g = { name: name, items: [] }; groups.push(g); }
-			g.items.push(iso);
+			g.items.push(e);
 		});
 		var showHeads = list.length > 6 && groups.length > 1;
 		var idx = 0;
@@ -345,11 +330,14 @@
 			var box = el('div', { 'class': 'fwh-sb-slotgroup' });
 			if (showHeads) { box.appendChild(el('h4', null, g.name)); }
 			var wrap = el('div', { 'class': 'fwh-sb-slotlist' });
-			g.items.forEach(function (iso) {
-			var b = el('button', { type: 'button', 'class': 'fwh-sb-slot' + (iso === state.slot ? ' is-selected' : ''), 'aria-pressed': iso === state.slot ? 'true' : 'false' }, timeLabel(iso, state.tz));
-			b.style.setProperty('--i', String(Math.min(idx++, 12)));
-			b.addEventListener('click', function () { state.slot = iso; state.enter = { form: true }; state.pop = true; render(); var f = els.form.querySelector('input'); if (f) { f.focus({ preventScroll: true }); } nudge(els.form); });
-			wrap.appendChild(b);
+			g.items.forEach(function (e) {
+				var sel = state.slot && state.slot.t === e.t;
+				var sameDay = dayKey(e.utc, state.tz) === dayKey(e.utc, 'America/Toronto') || dayKey(e.utc, state.tz) === state.day;
+				var label = timeLabel(e.utc, state.tz) + (sameDay ? '' : ' (+1 day)');
+				var b = el('button', { type: 'button', 'class': 'fwh-sb-slot' + (sel ? ' is-selected' : ''), 'aria-pressed': sel ? 'true' : 'false', 'data-time': e.t }, label);
+				b.style.setProperty('--i', String(Math.min(idx++, 12)));
+				b.addEventListener('click', function () { chooseTime(e); });
+				wrap.appendChild(b);
 			});
 			box.appendChild(wrap); all.appendChild(box);
 		});
@@ -367,9 +355,31 @@
 		els.slots.appendChild(all);
 	}
 
+	/** Pick a time: ask the server for the plan's end date, session count and dates, then show the summary and form. */
+	function chooseTime(e) {
+		state.slot = e; state.preview = null; state.enter = { form: true }; state.pop = true;
+		render();
+		nudge(els.form);
+		api('plan-availability?start=' + encodeURIComponent(state.day) + '&time=' + encodeURIComponent(e.t)).then(function (res) {
+			if (!state.slot || state.slot.t !== e.t) { return; }
+			state.preview = res; state.enter = {}; render();
+			var f = els.form.querySelector('input'); if (f) { f.focus({ preventScroll: true }); }
+		}).catch(function () {
+			if (!state.slot || state.slot.t !== e.t) { return; }
+			refreshSlots('That start date and time is no longer available, please pick another.');
+		});
+	}
+
 	function dayPart(iso, tz) {
 		var h = parseInt(fmt('H', tz, { hour: 'numeric', hourCycle: 'h23' }).format(new Date(iso)), 10);
 		return h < 12 ? 'Morning' : (h < 17 ? 'Afternoon' : 'Evening');
+	}
+
+	/** True when the student's own time of day is not the same for every session (clock changes). */
+	function timeShifts(sessions) {
+		if (!sessions || !sessions.length) { return false; }
+		var first = timeLabel(sessions[0], state.tz);
+		return sessions.some(function (iso) { return timeLabel(iso, state.tz) !== first; });
 	}
 
 	function field(id, label, type, extra, hint) {
@@ -383,8 +393,26 @@
 	}
 
 	function renderForm() {
+		els.form.appendChild(el('h3', null, 'Your plan'));
+		var box = el('div', { 'class': 'fwh-sb-summary' });
+		if (!state.preview) {
+			box.appendChild(el('p', null, 'Loading plan details…'));
+			els.form.appendChild(box);
+			return;
+		}
+		var pv = state.preview;
+		var rows = [
+			['Plan', cfg.planName || 'Monthly Speaking Plan'],
+			['Start date', dateLabel(pv.start)],
+			['End date', dateLabel(pv.end)],
+			['Sessions', pv.count + ' (Monday to Saturday, ' + (cfg.durationLabel || (cfg.duration + ' minutes')) + ' each)'],
+			['Your time', timeLabel(pv.sessions[0], state.tz) + ', ' + zoneName(pv.sessions[0])],
+			['Price', money() ? money() + ' (one payment for the whole plan)' : 'One payment']
+		];
+		rows.forEach(function (r) { var p = el('p', { 'class': 'fwh-sb-sumrow' }); p.appendChild(el('strong', null, r[0] + ': ')); p.appendChild(document.createTextNode(r[1])); box.appendChild(p); });
+		if (timeShifts(pv.sessions)) { box.appendChild(el('p', { 'class': 'fwh-sb-hint fwh-sb-shift' }, 'Times may shift by one hour after a clock change in Canada.')); }
+		els.form.appendChild(box);
 		els.form.appendChild(el('h3', null, 'Your details'));
-		els.form.appendChild(el('p', { 'class': 'fwh-sb-summary' }, longLabel(state.slot, state.tz) + ' (' + state.tz.replace(/_/g, ' ') + ') \u00B7 ' + (cfg.durationLabel || (cfg.duration + ' min')) + (money() ? ' \u00B7 ' + money() : '')));
 		var form = el('form', { novalidate: 'novalidate' });
 		form.appendChild(field('fwh-sb-name', 'Full name', 'text', { autocomplete: 'name', maxlength: '190' }));
 		form.appendChild(field('fwh-sb-email', 'Email', 'email', { autocomplete: 'email', maxlength: '190' }));
@@ -396,7 +424,7 @@
 		var err = el('p', { 'class': 'fwh-sb-error', role: 'alert', id: 'fwh-sb-error' });
 		var submit = el('button', { type: 'submit', 'class': 'fwh-sb-submit' }, 'Continue to payment');
 		form.appendChild(err); form.appendChild(submit);
-		form.appendChild(el('p', { 'class': 'fwh-sb-hint' }, 'You will pay securely by card on the next page (Stripe). Your time is held for a few minutes while you pay.'));
+		form.appendChild(el('p', { 'class': 'fwh-sb-hint' }, 'You will pay once, securely by card, on the next page (Stripe). Your sessions are held for a few minutes while you pay.'));
 		form.addEventListener('submit', function (ev) {
 			ev.preventDefault();
 			var v = readForm(form);
@@ -430,7 +458,7 @@
 
 	function book(d) {
 		var payload = {
-			start: state.slot, name: d.name, email: d.email, phone: d.phone,
+			start_date: state.day, slot_time: state.slot.t, name: d.name, email: d.email, phone: d.phone,
 			student_tz: state.tz, website: d.website,
 			page_url: window.location.origin + window.location.pathname
 		};
@@ -451,9 +479,9 @@
 	}
 
 	function refreshSlots(message) {
-		state.slot = null;
-		loadSlots().then(function (slots) {
-			state.slots = slots;
+		state.slot = null; state.preview = null;
+		loadSlots().then(function (days) {
+			state.days = days;
 			render();
 			if (message) { els.status.textContent = message; }
 		}).catch(function () {});
@@ -496,7 +524,8 @@
 			api('booking-status?ref=' + encodeURIComponent(q.ref) + '&session_id=' + encodeURIComponent(q.session_id)).then(function (res) {
 				if (res.status === 'paid') {
 					var tz = res.student_tz || state.tz;
-					done('Payment received', 'Your session is booked for ' + longLabel(res.start, tz) + ' (' + tz.replace(/_/g, ' ') + '). Booking reference ' + q.ref + '. We are sending your confirmation email with the meeting link.', false, true);
+					var when = timeLabel(res.start, tz) + ', ' + tz.replace(/_/g, ' ');
+					done('Payment received', 'Your ' + (res.plan_name || 'plan') + ' is booked: ' + res.sessions + ' sessions from ' + (res.start_date ? dateLabel(res.start_date) : '') + ' to ' + (res.end_date ? dateLabel(res.end_date) : '') + ', Monday to Saturday at ' + when + '. Booking reference ' + q.ref + '. We are sending your confirmation email with the meeting link and every session date.', false, true);
 					return;
 				}
 				if (res.status === 'expired' || res.status === 'cancelled') {
@@ -535,15 +564,15 @@
 			showReturn(q);
 			return;
 		}
-		state.slots = []; state.day = null; state.slot = null; state.monthKey = null;
+		state.days = {}; state.day = null; state.slot = null; state.preview = null; state.monthKey = null;
 		build();
 		var cancelled = q.fwh_sb_return === 'cancel';
 		if (cancelled) { cleanUrl(); }
 
 		start = function () {
 			showLoading('Loading available times\u2026');
-			loadSlots().then(function (slots) {
-				state.slots = slots;
+			loadSlots().then(function (days) {
+				state.days = days;
 				state.enter = { cal: true };
 				render();
 				if (cancelled) {

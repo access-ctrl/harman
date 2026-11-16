@@ -24,9 +24,11 @@ class Settings {
 
 	public static function defaults(): array {
 		return array(
-			'session_name'         => 'French Speaking Session',
+			'plan_name'            => 'Monthly Speaking Plan',
+			'plan_days'            => 30,
+			'plan_price'           => '',
 			'duration'             => 20,
-			'price'                => '',
+			'hold_minutes'         => 35,
 			'currency'             => 'cad',
 			'gap_minutes'          => 0,
 			'booking_window_days'  => 30,
@@ -34,6 +36,7 @@ class Settings {
 			'coordinator_email'    => '',
 			'contact_email'        => '',
 			'contact_whatsapp'     => '',
+			'trainer_sees_contact' => 0,
 			'duration_label'       => '',
 			'stripe_mode'          => 'test',
 			'stripe_test_pk'       => '',
@@ -53,6 +56,23 @@ class Settings {
 	public static function install_defaults(): void {
 		// add_option with autoload off; no-op if it already exists.
 		add_option( self::OPTION, self::defaults(), '', false );
+		// Carry the old single-session price over to the plan price once.
+		$stored = get_option( self::OPTION, array() );
+		if ( is_array( $stored ) && ! isset( $stored['plan_price'] ) && isset( $stored['price'] ) ) {
+			$stored['plan_price'] = (string) $stored['price'];
+			unset( $stored['price'], $stored['session_name'] );
+			update_option( self::OPTION, $stored, false );
+		}
+	}
+
+	/** Length of a plan in days (start date + plan_days - 1 is the end date). */
+	public static function plan_days(): int {
+		return max( 7, min( 92, (int) self::get( 'plan_days' ) ) );
+	}
+
+	/** Minutes an unpaid booking holds its sessions. Always longer than the Stripe Checkout expiry. */
+	public static function hold_minutes(): int {
+		return max( 35, min( 120, (int) self::get( 'hold_minutes' ) ) );
 	}
 
 	public static function all(): array {
@@ -76,7 +96,7 @@ class Settings {
 	/** Price in minor currency units (e.g. cents; whole units for zero-decimal currencies). */
 	public static function price_minor(): int {
 		$factor = in_array( strtolower( (string) self::get( 'currency' ) ), self::ZERO_DECIMAL, true ) ? 1 : 100;
-		return (int) round( (float) self::get( 'price' ) * $factor );
+		return (int) round( (float) self::get( 'plan_price' ) * $factor );
 	}
 
 	public static function sanitize( $input ): array {
@@ -84,7 +104,7 @@ class Settings {
 		$old   = self::all();
 		$out   = $old;
 
-		$text = array( 'session_name', 'stripe_test_pk', 'stripe_live_pk', 'google_client_id', 'topbar_text', 'topbar_button' );
+		$text = array( 'plan_name', 'stripe_test_pk', 'stripe_live_pk', 'google_client_id', 'topbar_text', 'topbar_button' );
 		foreach ( $text as $k ) {
 			if ( isset( $input[ $k ] ) ) {
 				$out[ $k ] = sanitize_text_field( wp_unslash( $input[ $k ] ) );
@@ -133,6 +153,8 @@ class Settings {
 			'duration'            => array( 5, 240 ),
 			'gap_minutes'         => array( 0, 240 ),
 			'booking_window_days' => array( 1, 365 ),
+			'plan_days'           => array( 7, 92 ),
+			'hold_minutes'        => array( 35, 120 ),
 			'min_notice_hours'    => array( 0, 720 ),
 		);
 		foreach ( $ints as $k => $range ) {
@@ -140,9 +162,9 @@ class Settings {
 				$out[ $k ] = max( $range[0], min( $range[1], (int) $input[ $k ] ) );
 			}
 		}
-		if ( isset( $input['price'] ) ) {
-			$price        = preg_replace( '/[^0-9.]/', '', wp_unslash( $input['price'] ) );
-			$out['price'] = '' === $price ? '' : number_format( (float) $price, 2, '.', '' );
+		if ( isset( $input['plan_price'] ) ) {
+			$price             = preg_replace( '/[^0-9.]/', '', wp_unslash( $input['plan_price'] ) );
+			$out['plan_price'] = '' === $price ? '' : number_format( (float) $price, 2, '.', '' );
 		}
 		if ( isset( $input['currency'] ) ) {
 			$cur = strtolower( preg_replace( '/[^A-Za-z]/', '', wp_unslash( $input['currency'] ) ) );
@@ -163,6 +185,9 @@ class Settings {
 					$out[ $k ] = $email;
 				}
 			}
+		}
+		if ( isset( $input['trainer_sees_contact'] ) ) {
+			$out['trainer_sees_contact'] = (int) (bool) (int) $input['trainer_sees_contact'];
 		}
 		if ( isset( $input['topbar_enabled'] ) ) {
 			$out['topbar_enabled'] = (int) (bool) (int) $input['topbar_enabled'];

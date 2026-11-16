@@ -1,6 +1,7 @@
 <?php
 /**
- * Booking lifecycle: place a hold, create Stripe Checkout, confirm payment, expire.
+ * Booking lifecycle for a Monthly Speaking Plan: place a hold on every session, create Stripe Checkout,
+ * confirm payment (all sessions become booked), expire or cancel.
  *
  * A booking becomes paid only via mark_paid(), which is reached only from the
  * signature-verified webhook or a server-side Stripe API check.
@@ -14,7 +15,6 @@ defined( 'ABSPATH' ) || exit;
 
 class Bookings {
 
-	public const HOLD_MINUTES    = 35;
 	public const MAX_LIVE_HOLDS  = 3;
 	// Stripe requires expires_at to be at least 30 minutes after creation, so we ask for 31
 	// to survive request latency. It is still shorter than the 35 minute hold.
@@ -22,6 +22,10 @@ class Bookings {
 
 	private static function t(): string {
 		return Schema::table( 'bookings' );
+	}
+
+	private static function st(): string {
+		return Schema::table( 'sessions' );
 	}
 
 	public static function get( int $id ): ?object {
@@ -48,9 +52,9 @@ class Bookings {
 	}
 
 	/**
-	 * Place a held booking and create the Stripe Checkout Session.
+	 * Place a held plan (booking row plus one session row per date) and create the Stripe Checkout Session.
 	 *
-	 * @param array $d start_utc (Y-m-d H:i:s), name, email, phone, tz, page_url.
+	 * @param array $d start_date (Toronto Y-m-d), slot_time (Toronto H:i), name, email, phone, tz, page_url.
 	 * @return array|\WP_Error [ 'checkout_url' => string, 'ref' => string ]
 	 */
 	public static function place( array $d ) {
@@ -58,44 +62,51 @@ class Bookings {
 
 		$amount = Settings::price_minor();
 		if ( $amount <= 0 || ! Stripe_Client::configured() ) {
-			Log::error( 'Booking attempted but the price is zero or the Stripe secret key is missing or not a valid ' . Stripe_Client::mode() . '-mode key.' );
+			Log::error( 'Booking attempted but the plan price is zero or the Stripe secret key is missing or not a valid ' . Stripe_Client::mode() . '-mode key.' );
 			return new \WP_Error( 'fwh_sb_unavailable', __( 'Booking is temporarily unavailable. Please try again later.', 'fwh-speaking-booking' ), array( 'status' => 424 ) );
 		}
 
-		// Stop one person from tying up many slots with unpaid holds.
-		$t_b = self::t();
+		// Stop one person from tying up many plans with unpaid holds.
+		$t_b  = self::t();
 		$live = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t_b} WHERE student_email = %s AND status = 'held' AND hold_expires_utc > %s", $d['email'], Time::now_utc() ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		if ( $live >= self::MAX_LIVE_HOLDS ) {
 			return new \WP_Error( 'fwh_sb_too_many', __( 'You already have bookings waiting for payment. Please complete or cancel them first, or try again in a few minutes.', 'fwh-speaking-booking' ), array( 'status' => 429 ) );
 		}
 
 		$taken = new \WP_Error( 'fwh_sb_taken', __( 'That time was just taken, please pick another', 'fwh-speaking-booking' ), array( 'status' => 409 ) );
-		$free  = Availability::trainers_free_at( $d['start_utc'] );
+		$free  = Plan::eligible_trainers( $d['start_date'], $d['slot_time'] );
 		if ( ! $free ) {
 			return $taken;
 		}
-
-		$duration = (int) Settings::get( 'duration' );
-		$end_utc  = ( new \DateTimeImmutable( $d['start_utc'], Time::utc() ) )->modify( "+{$duration} minutes" )->format( Time::FORMAT );
+		$sessions = Plan::preview( $d['start_date'], $d['slot_time'] );
+		if ( ! $sessions ) {
+			return $taken;
+		}
+		$count    = count( $sessions );
+		$first    = $sessions[0];
+		$last     = $sessions[ $count - 1 ];
+		$plan_end = ( new \DateTimeImmutable( $first['date'], Time::utc() ) )->modify( '+' . ( Settings::plan_days() - 1 ) . ' days' )->format( 'Y-m-d' );
 		$now      = Time::now_utc();
-		$expires  = ( new \DateTimeImmutable( $now, Time::utc() ) )->modify( '+' . self::HOLD_MINUTES . ' minutes' )->format( Time::FORMAT );
+		$expires  = ( new \DateTimeImmutable( $now, Time::utc() ) )->modify( '+' . Settings::hold_minutes() . ' minutes' )->format( Time::FORMAT );
 		$currency = strtolower( (string) Settings::get( 'currency' ) );
 
 		$booking_id = 0;
-		foreach ( self::order_trainers( $free, $d['start_utc'] ) as $tid ) {
+		foreach ( Plan::order_trainers( $free, $first['start_utc'], $last['start_utc'] ) as $tid ) {
 			$lock = 'fwh_sb_trainer_' . $tid;
 			if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $lock ) ) ) {
 				continue;
 			}
 			try {
-				if ( in_array( $tid, Availability::trainers_free_at( $d['start_utc'], $tid ), true ) ) {
+				// Re-check every session date for this trainer now that we hold the lock.
+				if ( in_array( $tid, Plan::eligible_trainers( $d['start_date'], $d['slot_time'], array( 'trainer_id' => $tid ) ), true ) ) {
+					$wpdb->query( 'START TRANSACTION' );
 					$ok = $wpdb->insert(
 						self::t(),
 						array(
 							'ref'              => 'TMP' . wp_generate_password( 14, false ),
 							'trainer_id'       => $tid,
-							'start_utc'        => $d['start_utc'],
-							'end_utc'          => $end_utc,
+							'start_utc'        => $first['start_utc'],
+							'end_utc'          => $last['end_utc'],
 							'status'           => 'held',
 							'hold_expires_utc' => $expires,
 							'student_name'     => $d['name'],
@@ -104,12 +115,40 @@ class Bookings {
 							'student_tz'       => $d['tz'],
 							'amount'           => $amount,
 							'currency'         => $currency,
+							'plan_start_date'  => $first['date'],
+							'plan_end_date'    => $plan_end,
+							'slot_time'        => $d['slot_time'] . ':00',
+							'sessions_count'   => $count,
 							'created_utc'      => $now,
 							'updated_utc'      => $now,
 						)
 					);
-					if ( $ok ) {
-						$booking_id = (int) $wpdb->insert_id;
+					$id = $ok ? (int) $wpdb->insert_id : 0;
+					foreach ( $sessions as $se ) {
+						if ( ! $id ) {
+							break;
+						}
+						$ok = $wpdb->insert(
+							self::st(),
+							array(
+								'booking_id' => $id,
+								'trainer_id' => $tid,
+								'start_utc'  => $se['start_utc'],
+								'end_utc'    => $se['end_utc'],
+								'status'     => 'held',
+								'seq'        => $se['seq'],
+							)
+						);
+						if ( ! $ok ) {
+							$id = 0;
+						}
+					}
+					if ( $id ) {
+						$wpdb->query( 'COMMIT' );
+						$booking_id = $id;
+					} else {
+						$wpdb->query( 'ROLLBACK' );
+						Log::error( 'Could not store the plan sessions: ' . $wpdb->last_error );
 					}
 				}
 			} finally {
@@ -129,6 +168,7 @@ class Bookings {
 		$sep     = false === strpos( $d['page_url'], '?' ) ? '?' : '&';
 		$success = $d['page_url'] . $sep . 'fwh_sb_return=success&ref=' . rawurlencode( $ref ) . '&session_id={CHECKOUT_SESSION_ID}';
 		$cancel  = $d['page_url'] . $sep . 'fwh_sb_return=cancel&ref=' . rawurlencode( $ref ) . '&tok=' . self::cancel_token( $ref );
+		$product = sprintf( '%s, %s to %s (%d sessions)', (string) Settings::get( 'plan_name' ), Time::pretty_date( $first['date'] ), Time::pretty_date( $plan_end ), $count );
 
 		$session = Stripe_Client::create_session(
 			array(
@@ -140,7 +180,7 @@ class Bookings {
 						'price_data' => array(
 							'currency'     => $currency,
 							'unit_amount'  => $amount,
-							'product_data' => array( 'name' => (string) Settings::get( 'session_name' ) ),
+							'product_data' => array( 'name' => $product ),
 						),
 					),
 				),
@@ -154,7 +194,7 @@ class Bookings {
 			$ref
 		);
 		if ( is_wp_error( $session ) || empty( $session['id'] ) || empty( $session['url'] ) ) {
-			self::expire_held( $booking_id ); // Free the slot at once.
+			self::expire_held( $booking_id ); // Free every session at once.
 			return new \WP_Error( 'fwh_sb_payment', __( 'We could not start the payment. Please try again.', 'fwh-speaking-booking' ), array( 'status' => 424 ) );
 		}
 		self::update( $booking_id, array( 'stripe_session_id' => (string) $session['id'] ) );
@@ -165,41 +205,21 @@ class Bookings {
 		);
 	}
 
-	/**
-	 * Order candidate trainers by fewest paid + live-held bookings in the Toronto ISO week of the slot, then lowest ID.
-	 *
-	 * @param int[] $ids
-	 * @return int[]
-	 */
-	private static function order_trainers( array $ids, string $start_utc ): array {
-		global $wpdb;
-		$local      = new \DateTimeImmutable( $start_utc, Time::utc() );
-		$local      = $local->setTimezone( Time::toronto() );
-		$week_start = $local->modify( 'monday this week' )->setTime( 0, 0 );
-		if ( $local->format( 'N' ) === '7' ) {
-			$week_start = $local->modify( 'monday last week' )->setTime( 0, 0 );
-		}
-		$from = $week_start->setTimezone( Time::utc() )->format( Time::FORMAT );
-		$to   = $week_start->modify( '+7 days' )->setTimezone( Time::utc() )->format( Time::FORMAT );
-		$in   = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
-		$t    = self::t();
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT trainer_id, COUNT(*) AS n FROM {$t} WHERE trainer_id IN ({$in}) AND start_utc >= %s AND start_utc < %s AND (status = 'paid' OR (status = 'held' AND hold_expires_utc > %s)) GROUP BY trainer_id", array_merge( $ids, array( $from, $to, Time::now_utc() ) ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
-		$counts = array_fill_keys( $ids, 0 );
-		foreach ( $rows as $r ) {
-			$counts[ (int) $r->trainer_id ] = (int) $r->n;
-		}
-		usort( $ids, static fn( $a, $b ) => array( $counts[ $a ], $a ) <=> array( $counts[ $b ], $b ) );
-		return $ids;
-	}
-
+	/** Release an unpaid plan: the booking and all its held sessions expire together. */
 	public static function expire_held( int $id ): bool {
 		global $wpdb;
-		$t = self::t();
-		return 1 === (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'expired', updated_utc = %s WHERE id = %d AND status = 'held'", Time::now_utc(), $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$wpdb->query( 'START TRANSACTION' );
+		$rows = (int) $wpdb->query( $wpdb->prepare( 'UPDATE ' . self::t() . " SET status = 'expired', updated_utc = %s WHERE id = %d AND status = 'held'", Time::now_utc(), $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( 1 === $rows ) {
+			$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::st() . " SET status = 'expired' WHERE booking_id = %d AND status = 'held'", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+		$wpdb->query( 'COMMIT' );
+		return 1 === $rows;
 	}
 
 	/**
-	 * Mark a booking paid. Idempotent: fires fwh_sb_booking_paid at most once.
+	 * Mark a plan paid and every one of its sessions booked, in one transaction. Idempotent: fires
+	 * fwh_sb_booking_paid at most once.
 	 *
 	 * @return string paid | already | paid_late | conflict | missing
 	 */
@@ -213,10 +233,16 @@ class Bookings {
 			return 'already';
 		}
 		$t   = self::t();
+		$st  = self::st();
 		$now = Time::now_utc();
 
-		// Normal path: still held and the hold has not lapsed (so nobody else could have taken the slot).
+		// Normal path: still held and the hold has not lapsed (so nobody else could have taken a session).
+		$wpdb->query( 'START TRANSACTION' );
 		$rows = (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'paid', stripe_payment_intent = %s, updated_utc = %s WHERE id = %d AND status = 'held' AND hold_expires_utc > %s", $payment_intent, $now, $id, $now ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( 1 === $rows ) {
+			$wpdb->query( $wpdb->prepare( "UPDATE {$st} SET status = 'booked' WHERE booking_id = %d AND status = 'held'", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+		$wpdb->query( 'COMMIT' );
 		if ( 1 === $rows ) {
 			do_action( 'fwh_sb_booking_paid', $id );
 			return 'paid';
@@ -227,27 +253,34 @@ class Bookings {
 			return 'already';
 		}
 
-		// Late path: hold lapsed or booking expired/cancelled. Confirm only if the trainer is still free.
+		// Late path: hold lapsed or plan expired/cancelled. Confirm only if every session is still free for the trainer.
 		$lock = 'fwh_sb_trainer_' . (int) $b->trainer_id;
 		$wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $lock ) );
+		$rows = 0;
+		$free = false;
 		try {
-			$free = $b->start_utc > $now && in_array( (int) $b->trainer_id, Availability::trainers_free_at( $b->start_utc, (int) $b->trainer_id, true ), true );
+			$free = $b->start_utc > $now && Plan::booking_sessions_free( $b );
 			if ( $free ) {
+				$wpdb->query( 'START TRANSACTION' );
 				$rows = (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'paid', stripe_payment_intent = %s, updated_utc = %s WHERE id = %d AND status IN ('held','expired','cancelled')", $payment_intent, $now, $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				if ( 1 === $rows ) {
+					$wpdb->query( $wpdb->prepare( "UPDATE {$st} SET status = 'booked' WHERE booking_id = %d AND status IN ('held','expired','cancelled')", $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				}
+				$wpdb->query( 'COMMIT' );
 			}
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
 		}
-		if ( ! empty( $free ) && 1 === $rows ) {
+		if ( $free && 1 === $rows ) {
 			do_action( 'fwh_sb_booking_paid', $id );
 			return 'paid_late';
 		}
 
 		self::update( $id, array( 'stripe_payment_intent' => $payment_intent ) );
-		Log::error( 'Paid booking ' . $b->ref . ' could not be confirmed: slot no longer free.' );
+		Log::error( 'Paid plan ' . $b->ref . ' could not be confirmed: its sessions are no longer all free.' );
 		Notify::coordinator(
 			'Refund needed for ' . $b->ref,
-			"A payment arrived for booking {$b->ref} but the slot is no longer available.\n\nStudent: {$b->student_name} <{$b->student_email}>\nPayment intent: {$payment_intent}\n\nPlease refund this payment in the Stripe dashboard."
+			"A payment arrived for plan {$b->ref} but its sessions are no longer all available.\n\nStudent: {$b->student_name} <{$b->student_email}>\nPayment intent: {$payment_intent}\n\nPlease refund this payment in the Stripe dashboard."
 		);
 		return 'conflict';
 	}
@@ -332,7 +365,8 @@ class Bookings {
 	}
 
 	/**
-	 * Coordinator cancel: frees the slot and removes the calendar event. Sends no emails.
+	 * Coordinator cancel of the whole plan: status cancelled, remaining sessions cancelled, the Google event
+	 * deleted. Sends no emails.
 	 *
 	 * @return string cancelled | cancelled_event_failed | not_cancellable
 	 */
@@ -342,8 +376,14 @@ class Bookings {
 		if ( ! $b || ! in_array( $b->status, array( 'paid', 'held' ), true ) ) {
 			return 'not_cancellable';
 		}
-		$t    = self::t();
-		$rows = (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'cancelled', updated_utc = %s WHERE id = %d AND status IN ('paid','held')", Time::now_utc(), $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$t   = self::t();
+		$now = Time::now_utc();
+		$wpdb->query( 'START TRANSACTION' );
+		$rows = (int) $wpdb->query( $wpdb->prepare( "UPDATE {$t} SET status = 'cancelled', updated_utc = %s WHERE id = %d AND status IN ('paid','held')", $now, $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( 1 === $rows ) {
+			$wpdb->query( $wpdb->prepare( 'UPDATE ' . self::st() . " SET status = 'cancelled' WHERE booking_id = %d AND status IN ('held','booked') AND start_utc > %s", $id, $now ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+		$wpdb->query( 'COMMIT' );
 		if ( 1 !== $rows ) {
 			return 'not_cancellable';
 		}
@@ -355,7 +395,7 @@ class Bookings {
 		}
 
 		if ( ! empty( $b->google_event_id ) ) {
-			// Delete with the connection that created the event.
+			// Delete the recurring event with the connection that created it.
 			$conn = 'fallback' === $b->google_calendar_owner ? 0 : (int) $b->trainer_id;
 			$res  = Google_Client::delete_event( $conn, $b->google_event_id );
 			if ( is_wp_error( $res ) ) {
@@ -370,7 +410,37 @@ class Bookings {
 		return 'cancelled';
 	}
 
-	/** Cron: settle held bookings whose hold lapsed. */
+	/**
+	 * Coordinator cancel of ONE session of a paid plan. Its Google instance is deleted. Sends no emails.
+	 *
+	 * @return string cancelled | cancelled_event_failed | not_cancellable
+	 */
+	public static function cancel_session( int $session_id ): string {
+		global $wpdb;
+		$st = self::st();
+		$s  = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$st} WHERE id = %d", $session_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( ! $s || ! in_array( $s->status, array( 'held', 'booked' ), true ) ) {
+			return 'not_cancellable';
+		}
+		$b = self::get( (int) $s->booking_id );
+		if ( ! $b || ! in_array( $b->status, array( 'paid', 'held' ), true ) ) {
+			return 'not_cancellable';
+		}
+		$rows = (int) $wpdb->query( $wpdb->prepare( "UPDATE {$st} SET status = 'cancelled' WHERE id = %d AND status IN ('held','booked')", $session_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( 1 !== $rows ) {
+			return 'not_cancellable';
+		}
+		if ( ! empty( $b->google_event_id ) ) {
+			$conn = 'fallback' === $b->google_calendar_owner ? 0 : (int) $b->trainer_id;
+			if ( ! Google_Client::delete_instance_at( $conn, $b->google_event_id, $s->start_utc ) ) {
+				Log::error( 'Could not delete the calendar instance of session ' . $s->seq . ' for ' . $b->ref );
+				return 'cancelled_event_failed';
+			}
+		}
+		return 'cancelled';
+	}
+
+	/** Cron: settle held plans whose hold lapsed. */
 	public static function sweep_holds(): void {
 		global $wpdb;
 		$t    = self::t();
@@ -378,8 +448,14 @@ class Bookings {
 		foreach ( $rows as $b ) {
 			$result = self::sync_with_stripe( $b );
 			if ( 'error' === $result && $b->hold_expires_utc < gmdate( Time::FORMAT, time() - DAY_IN_SECONDS ) ) {
-				self::expire_held( (int) $b->id ); // Stripe unreachable for a day: do not hold the slot forever.
+				self::expire_held( (int) $b->id ); // Stripe unreachable for a day: do not hold the sessions forever.
 			}
 		}
+	}
+
+	/** Sessions of a plan, in order. */
+	public static function sessions_of( int $booking_id ): array {
+		global $wpdb;
+		return $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . self::st() . ' WHERE booking_id = %d ORDER BY seq', $booking_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 	}
 }

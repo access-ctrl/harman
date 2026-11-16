@@ -89,13 +89,12 @@ class Shortcode {
 			'nonce'    => wp_create_nonce( 'wp_rest' ),
 			'duration' => (int) Settings::get( 'duration' ),
 			'durationLabel' => self::duration_label(),
-			'price'    => (float) Settings::get( 'price' ),
+			'planName' => (string) Settings::get( 'plan_name' ),
+			'planDays' => Settings::plan_days(),
+			'price'    => (float) Settings::get( 'plan_price' ),
 			'currency' => strtoupper( (string) Settings::get( 'currency' ) ),
 			'from'     => $today->format( 'Y-m-d' ),
 			'to'       => $last->format( 'Y-m-d' ),
-			'timezones' => array_keys( Time::canada_zones() ),
-			'tzLabels' => Time::canada_zones(),
-			'tzAliases' => Time::canada_aliases(),
 			'homeTz'   => 'America/Toronto',
 			'contactEmail' => (string) Settings::get( 'contact_email' ),
 		);
@@ -103,7 +102,7 @@ class Shortcode {
 
 	/** e.g. "25.00 CAD", or '' when no price is set. */
 	public static function price_label(): string {
-		$price = (float) Settings::get( 'price' );
+		$price = (float) Settings::get( 'plan_price' );
 		return $price > 0 ? number_format_i18n( $price, 2 ) . ' ' . strtoupper( (string) Settings::get( 'currency' ) ) : '';
 	}
 
@@ -117,16 +116,18 @@ class Shortcode {
 		?>
 		<div class="fwh-sb-wrap" id="fwh-sb-app">
 			<div class="fwh-sb-card">
-				<h2 class="fwh-sb-title"><?php echo esc_html( (string) Settings::get( 'session_name' ) ); ?></h2>
+				<h2 class="fwh-sb-title"><?php echo esc_html( (string) Settings::get( 'plan_name' ) ); ?></h2>
 				<p class="fwh-sb-meta">
 					<span><?php echo esc_html( self::duration_label() ); ?></span>
+					<span><?php esc_html_e( 'Monday to Saturday', 'fwh-speaking-booking' ); ?></span>
+					<span><?php echo esc_html( sprintf( /* translators: %d: days */ __( '%d days', 'fwh-speaking-booking' ), Settings::plan_days() ) ); ?></span>
 					<?php if ( '' !== $label ) : ?>
 						<span><?php echo esc_html( $label ); ?></span>
 					<?php endif; ?>
 				</p>
 			</div>
 			<div class="fwh-sb-body" aria-live="polite">
-				<noscript><p><?php esc_html_e( 'Please enable JavaScript to book a session.', 'fwh-speaking-booking' ); ?></p></noscript>
+				<noscript><p><?php esc_html_e( 'Please enable JavaScript to book a plan.', 'fwh-speaking-booking' ); ?></p></noscript>
 			</div>
 		</div>
 		<?php

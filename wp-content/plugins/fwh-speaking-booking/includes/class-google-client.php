@@ -162,6 +162,65 @@ class Google_Client {
 		return self::calendar( $trainer_id, 'DELETE', 'calendars/primary/events/' . rawurlencode( $event_id ) . '?sendUpdates=none' );
 	}
 
+	/**
+	 * Instances of a recurring event, cancelled ones left out.
+	 *
+	 * @param string $time_min Optional RFC 3339 lower bound.
+	 * @param string $time_max Optional RFC 3339 upper bound.
+	 * @return array[]|\WP_Error Instances, each with id and start (UTC 'Y-m-d H:i:s' as 'start_utc').
+	 */
+	public static function instances( int $trainer_id, string $event_id, string $time_min = '', string $time_max = '' ) {
+		$q = 'maxResults=250&showDeleted=false';
+		if ( '' !== $time_min ) {
+			$q .= '&timeMin=' . rawurlencode( $time_min );
+		}
+		if ( '' !== $time_max ) {
+			$q .= '&timeMax=' . rawurlencode( $time_max );
+		}
+		$res = self::calendar( $trainer_id, 'GET', 'calendars/primary/events/' . rawurlencode( $event_id ) . '/instances?' . $q );
+		if ( is_wp_error( $res ) ) {
+			return $res;
+		}
+		$out = array();
+		foreach ( (array) ( $res['items'] ?? array() ) as $it ) {
+			if ( 'cancelled' === ( $it['status'] ?? '' ) || empty( $it['id'] ) || empty( $it['start']['dateTime'] ) ) {
+				continue;
+			}
+			try {
+				$utc = ( new \DateTimeImmutable( $it['start']['dateTime'] ) )->setTimezone( Time::utc() )->format( Time::FORMAT );
+			} catch ( \Exception $e ) {
+				continue;
+			}
+			$out[] = array( 'id' => (string) $it['id'], 'start_utc' => $utc );
+		}
+		return $out;
+	}
+
+	/** Delete one instance of a recurring event (no emails). */
+	public static function delete_instance( int $trainer_id, string $instance_id ) {
+		return self::delete_event( $trainer_id, $instance_id );
+	}
+
+	/** Delete the instance starting at a UTC time. True when it is gone (also when it was not found). */
+	public static function delete_instance_at( int $trainer_id, string $event_id, string $start_utc ): bool {
+		$from = ( new \DateTimeImmutable( $start_utc, Time::utc() ) )->modify( '-1 hour' )->format( 'Y-m-d\TH:i:s\Z' );
+		$to   = ( new \DateTimeImmutable( $start_utc, Time::utc() ) )->modify( '+1 hour' )->format( 'Y-m-d\TH:i:s\Z' );
+		$list = self::instances( $trainer_id, $event_id, $from, $to );
+		if ( is_wp_error( $list ) ) {
+			return false;
+		}
+		foreach ( $list as $i ) {
+			if ( $i['start_utc'] === $start_utc ) {
+				$res = self::delete_instance( $trainer_id, $i['id'] );
+				if ( is_wp_error( $res ) ) {
+					$data = $res->get_error_data();
+					return is_array( $data ) && in_array( (int) ( $data['http'] ?? 0 ), array( 404, 410 ), true );
+				}
+			}
+		}
+		return true;
+	}
+
 	/** Extract the Meet URL from an event, or '' if it is not ready. */
 	public static function meet_link( array $event ): string {
 		foreach ( $event['conferenceData']['entryPoints'] ?? array() as $ep ) {

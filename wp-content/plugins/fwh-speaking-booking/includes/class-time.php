@@ -44,6 +44,22 @@ class Time {
 		return $dt->setTimezone( self::toronto() )->format( $format );
 	}
 
+	/** '2026-11-23' to '23 Nov 2026'. */
+	public static function pretty_date( string $date ): string {
+		$dt = \DateTimeImmutable::createFromFormat( '!Y-m-d', $date );
+		return $dt ? $dt->format( 'j M Y' ) : $date;
+	}
+
+	/** UTC DATETIME string to an ISO 8601 UTC time ('Y-m-d\TH:i:s\Z'). */
+	public static function iso( string $utc ): string {
+		return ( new \DateTimeImmutable( $utc, self::utc() ) )->format( 'Y-m-d\TH:i:s\Z' );
+	}
+
+	/** Is this a time zone id PHP knows (any IANA zone a student's browser may report)? */
+	public static function valid_zone( string $tz ): bool {
+		return '' !== $tz && in_array( $tz, \DateTimeZone::listIdentifiers(), true );
+	}
+
 	/** Time zones offered to students, id => label. Eastern Time only. */
 	public static function canada_zones(): array {
 		return array( 'America/Toronto' => 'Eastern Time (Toronto)' );

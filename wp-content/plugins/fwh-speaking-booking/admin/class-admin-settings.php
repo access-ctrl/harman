@@ -77,9 +77,11 @@ class Admin_Settings {
 		settings_fields( 'fwh_sb_settings_group' );
 
 		echo '<h2>' . esc_html__( 'Session', 'fwh-speaking-booking' ) . '</h2><table class="form-table" role="presentation">';
-		$this->field( 'session_name', __( 'Session name', 'fwh-speaking-booking' ) );
-		$this->field( 'duration', __( 'Duration (minutes)', 'fwh-speaking-booking' ), 'number' );
-		$this->field( 'price', __( 'Price', 'fwh-speaking-booking' ), 'text', __( 'In major units, e.g. 25.00', 'fwh-speaking-booking' ) );
+		$this->field( 'plan_name', __( 'Plan name', 'fwh-speaking-booking' ) );
+		$this->field( 'plan_price', __( 'Plan price', 'fwh-speaking-booking' ), 'text', __( 'One flat price for the whole plan, in major units, e.g. 199.00', 'fwh-speaking-booking' ) );
+		$this->field( 'plan_days', __( 'Plan duration (days)', 'fwh-speaking-booking' ), 'number', __( 'Calendar days from the start date. 30 gives 25 or 26 sessions (Monday to Saturday).', 'fwh-speaking-booking' ) );
+		$this->field( 'duration', __( 'Session length (minutes)', 'fwh-speaking-booking' ), 'number' );
+		$this->field( 'hold_minutes', __( 'Payment hold (minutes)', 'fwh-speaking-booking' ), 'number', __( 'How long the sessions are held while the student pays. At least 35.', 'fwh-speaking-booking' ) );
 		$this->field( 'currency', __( 'Currency', 'fwh-speaking-booking' ), 'text', __( '3-letter code, e.g. CAD', 'fwh-speaking-booking' ) );
 		$this->field( 'gap_minutes', __( 'Gap between sessions (minutes)', 'fwh-speaking-booking' ), 'number' );
 		$this->field( 'booking_window_days', __( 'Booking window (days)', 'fwh-speaking-booking' ), 'number' );
@@ -88,6 +90,15 @@ class Admin_Settings {
 		$this->field( 'contact_email', __( 'Student contact email', 'fwh-speaking-booking' ), 'email' );
 		$this->field( 'contact_whatsapp', __( 'Student contact WhatsApp number', 'fwh-speaking-booking' ), 'text', __( 'With country code, e.g. +14165550123. Shown in the student confirmation email.', 'fwh-speaking-booking' ) );
 		$this->field( 'duration_label', __( 'Session length shown to students', 'fwh-speaking-booking' ), 'text', __( 'e.g. 15-20 minutes. Leave blank to show the duration above. The real slot length stays as set above.', 'fwh-speaking-booking' ) );
+		echo '<tr><th scope="row">' . esc_html__( 'Trainer sees student contact', 'fwh-speaking-booking' ) . '</th><td>';
+		printf(
+			'<input type="hidden" name="%1$s[trainer_sees_contact]" value="0"><label><input type="checkbox" name="%1$s[trainer_sees_contact]" value="1" %2$s> %3$s</label><p class="description">%4$s</p>',
+			esc_attr( Settings::OPTION ),
+			checked( (int) $s['trainer_sees_contact'], 1, false ),
+			esc_html__( 'Show the student\'s email and phone to the trainer', 'fwh-speaking-booking' ),
+			esc_html__( 'Off by default: the trainer email shows only the student name and the student is not added to the calendar event as a guest. Turn on to include their email and phone and add them as a guest.', 'fwh-speaking-booking' )
+		);
+		echo '</td></tr>';
 		echo '</table>';
 
 		echo '<h2>' . esc_html__( 'Top bar', 'fwh-speaking-booking' ) . '</h2><table class="form-table" role="presentation"><tr><th scope="row">' . esc_html__( 'Show top bar', 'fwh-speaking-booking' ) . '</th><td>';

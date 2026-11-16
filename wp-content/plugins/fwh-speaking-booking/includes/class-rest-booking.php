@@ -75,7 +75,8 @@ class Rest_Booking {
 		$email = sanitize_email( $s( 'email' ) );
 		$phone = $s( 'phone' );
 		$tz    = $s( 'student_tz' );
-		$start = $s( 'start' );
+		$start = $s( 'start_date' );
+		$time  = $s( 'slot_time' );
 
 		if ( '' === $name || strlen( $name ) > 190 ) {
 			return $this->error( 'fwh_sb_invalid', __( 'Please enter your name.', 'fwh-speaking-booking' ), 400 );
@@ -86,12 +87,11 @@ class Rest_Booking {
 		if ( ! preg_match( '/^\+\d[\d\s\-()]{6,19}$/', $phone ) ) {
 			return $this->error( 'fwh_sb_invalid', __( 'Please enter your phone number starting with the country code.', 'fwh-speaking-booking' ), 400 );
 		}
-		if ( ! array_key_exists( $tz, Time::canada_zones() ) ) {
+		if ( ! Time::valid_zone( $tz ) ) {
 			return $this->error( 'fwh_sb_invalid', __( 'Unrecognised time zone.', 'fwh-speaking-booking' ), 400 );
 		}
-		$dt = \DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i:s\Z', $start, Time::utc() );
-		if ( ! $dt || $dt->format( 'Y-m-d\TH:i:s\Z' ) !== $start ) {
-			return $this->error( 'fwh_sb_invalid', __( 'Invalid time selected.', 'fwh-speaking-booking' ), 400 );
+		if ( ! Time::valid_date( $start ) || ! Time::valid_time( $time ) ) {
+			return $this->error( 'fwh_sb_invalid', __( 'Invalid start date or time selected.', 'fwh-speaking-booking' ), 400 );
 		}
 		$page_url = $this->safe_page_url( $s( 'page_url' ) );
 		if ( '' === $page_url ) {
@@ -100,7 +100,8 @@ class Rest_Booking {
 
 		$res = Bookings::place(
 			array(
-				'start_utc' => $dt->format( Time::FORMAT ),
+				'start_date' => $start,
+				'slot_time'  => $time,
 				'name'      => $name,
 				'email'     => $email,
 				'phone'     => $phone,
@@ -145,8 +146,12 @@ class Rest_Booking {
 		}
 		$out = array( 'status' => $b->status );
 		if ( 'paid' === $b->status ) {
-			$out['start']      = Availability::to_iso( $b->start_utc );
+			$out['start']      = Time::iso( $b->start_utc );
 			$out['student_tz'] = $b->student_tz;
+			$out['plan_name']  = (string) Settings::get( 'plan_name' );
+			$out['start_date'] = $b->plan_start_date;
+			$out['end_date']   = $b->plan_end_date;
+			$out['sessions']   = (int) $b->sessions_count;
 		}
 		return new \WP_REST_Response( $out );
 	}

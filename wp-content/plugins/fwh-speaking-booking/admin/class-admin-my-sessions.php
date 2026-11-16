@@ -57,24 +57,56 @@ class Admin_My_Sessions {
 		return '<em>' . esc_html__( 'Link being prepared', 'fwh-speaking-booking' ) . '</em>';
 	}
 
-	private function render_list( int $tid, string $tab ): void {
-		$res = Booking_Query::search(
-			array(
-				'statuses'   => array( 'paid' ),
-				'trainer_id' => $tid,
-				'when'       => $tab,
-				'order'      => 'upcoming' === $tab ? 'asc' : 'desc',
-				'limit'      => 200,
-			)
-		);
-		echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'When (Toronto)', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Student', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Booking', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Meeting', 'fwh-speaking-booking' ) . '</th></tr></thead><tbody>';
-		if ( ! $res['rows'] ) {
-			echo '<tr><td colspan="4">' . esc_html__( 'No sessions.', 'fwh-speaking-booking' ) . '</td></tr>';
+	/**
+	 * This trainer's own booked sessions (never another trainer's), joined with the plan for the student name,
+	 * reference and Meet link.
+	 *
+	 * @param array $a from_utc, to_utc (start range, to exclusive), when (upcoming|past), order (asc|desc), limit.
+	 * @return object[]
+	 */
+	private function sessions( int $tid, array $a ): array {
+		global $wpdb;
+		$st    = Schema::table( 'sessions' );
+		$bk    = Schema::table( 'bookings' );
+		$where = array( 's.trainer_id = %d', "s.status = 'booked'", "b.status = 'paid'" );
+		$args  = array( $tid );
+		if ( ! empty( $a['from_utc'] ) ) {
+			$where[] = 's.start_utc >= %s';
+			$args[]  = $a['from_utc'];
 		}
-		foreach ( $res['rows'] as $b ) {
-			echo '<tr><td>' . esc_html( Time::utc_to_toronto( $b->start_utc, 'D j M Y, H:i' ) ) . '</td><td>' . esc_html( $b->student_name ) . '</td><td>' . esc_html( $b->ref ) . '</td><td>' . $this->join_button( $b ) . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in join_button().
+		if ( ! empty( $a['to_utc'] ) ) {
+			$where[] = 's.start_utc < %s';
+			$args[]  = $a['to_utc'];
+		}
+		if ( 'upcoming' === ( $a['when'] ?? '' ) ) {
+			$where[] = 's.end_utc >= %s';
+			$args[]  = Time::now_utc();
+		} elseif ( 'past' === ( $a['when'] ?? '' ) ) {
+			$where[] = 's.end_utc < %s';
+			$args[]  = Time::now_utc();
+		}
+		$dir    = 'desc' === ( $a['order'] ?? 'asc' ) ? 'DESC' : 'ASC';
+		$args[] = max( 1, min( 500, (int) ( $a['limit'] ?? 200 ) ) );
+		$sql    = "SELECT s.id, s.seq, s.start_utc, s.end_utc, b.ref, b.student_name, b.meet_link, b.meet_status, b.sessions_count FROM {$st} s JOIN {$bk} b ON b.id = s.booking_id WHERE " . implode( ' AND ', $where ) . " ORDER BY s.start_utc {$dir} LIMIT %d";
+		return $wpdb->get_results( $wpdb->prepare( $sql, $args ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	private function render_list( int $tid, string $tab ): void {
+		$rows = $this->sessions( $tid, array( 'when' => $tab, 'order' => 'upcoming' === $tab ? 'asc' : 'desc', 'limit' => 200 ) );
+		echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'When (Toronto)', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Session', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Student', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Booking', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Meeting', 'fwh-speaking-booking' ) . '</th></tr></thead><tbody>';
+		if ( ! $rows ) {
+			echo '<tr><td colspan="5">' . esc_html__( 'No sessions.', 'fwh-speaking-booking' ) . '</td></tr>';
+		}
+		foreach ( $rows as $b ) {
+			echo '<tr><td>' . esc_html( Time::utc_to_toronto( $b->start_utc, 'D j M Y, H:i' ) ) . '</td><td>' . esc_html( $this->label( $b ) ) . '</td><td>' . esc_html( $b->student_name ) . '</td><td>' . esc_html( $b->ref ) . '</td><td>' . $this->join_button( $b ) . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in join_button().
 		}
 		echo '</tbody></table>';
+	}
+
+	/** "Session 5 of 26". */
+	private function label( object $b ): string {
+		/* translators: 1: session number, 2: sessions in the plan */
+		return sprintf( __( 'Session %1$d of %2$d', 'fwh-speaking-booking' ), (int) $b->seq, (int) $b->sessions_count );
 	}
 
 	private function render_calendar( int $tid, string $view, string $ref ): void {
@@ -99,17 +131,16 @@ class Admin_My_Sessions {
 			$title = $first->format( 'F Y' );
 		}
 
-		$res = Booking_Query::search(
+		$rows = $this->sessions(
+			$tid,
 			array(
-				'statuses'   => array( 'paid' ),
-				'trainer_id' => $tid,
-				'from_utc'   => Time::toronto_to_utc( $first->format( 'Y-m-d' ), '00:00' ),
-				'to_utc'     => Time::toronto_to_utc( $last->modify( '+1 day' )->format( 'Y-m-d' ), '00:00' ),
-				'limit'      => 500,
+				'from_utc' => Time::toronto_to_utc( $first->format( 'Y-m-d' ), '00:00' ),
+				'to_utc'   => Time::toronto_to_utc( $last->modify( '+1 day' )->format( 'Y-m-d' ), '00:00' ),
+				'limit'    => 500,
 			)
 		);
 		$by_day = array();
-		foreach ( $res['rows'] as $b ) {
+		foreach ( $rows as $b ) {
 			$by_day[ Time::utc_to_toronto( $b->start_utc, 'Y-m-d' ) ][] = $b;
 		}
 
@@ -133,7 +164,7 @@ class Admin_My_Sessions {
 			$key = $cursor->format( 'Y-m-d' );
 			echo '<div class="fwh-sb-cal-cell' . ( $key === $today ? ' is-today' : '' ) . '"><span class="fwh-sb-cal-day">' . esc_html( $cursor->format( 'j' ) ) . '</span>';
 			foreach ( $by_day[ $key ] ?? array() as $b ) {
-				echo '<div class="fwh-sb-cal-event"><strong>' . esc_html( Time::utc_to_toronto( $b->start_utc, 'H:i' ) ) . '</strong> ' . esc_html( $b->student_name ) . ' <span class="description">' . esc_html( $b->ref ) . '</span>';
+				echo '<div class="fwh-sb-cal-event"><strong>' . esc_html( Time::utc_to_toronto( $b->start_utc, 'H:i' ) ) . '</strong> ' . esc_html( $b->student_name ) . ' <span class="description">' . esc_html( $this->label( $b ) ) . '</span>';
 				if ( 'ok' === $b->meet_status && $b->meet_link ) {
 					echo ' <a target="_blank" rel="noopener noreferrer" href="' . esc_url( $b->meet_link ) . '">' . esc_html__( 'Join', 'fwh-speaking-booking' ) . '</a>';
 				}

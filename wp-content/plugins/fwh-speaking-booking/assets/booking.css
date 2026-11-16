@@ -358,3 +358,8 @@
 	.fwh-sb-wrap .fwh-sb-day:not(:disabled):hover,
 	.fwh-sb-wrap .fwh-sb-slot:hover { transform: none; }
 }
+
+/* Monthly plan: intro line and the plan summary rows */
+.fwh-sb-wrap .fwh-sb-plan { margin: 0 0 12px; font-size: 14px; font-weight: 600; opacity: .85; }
+.fwh-sb-wrap .fwh-sb-sumrow { margin: 0 0 6px; }
+.fwh-sb-wrap .fwh-sb-shift { margin: 8px 0 0; font-weight: 600; }
