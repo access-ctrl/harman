@@ -29,10 +29,8 @@
 
 	function detectTz() {
 		var tz = '';
-		try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { tz = ''; }
-		tz = ALIASES[tz] || tz;
-		try { new Intl.DateTimeFormat(undefined, { timeZone: tz }); } catch (e) { tz = ''; }
-		return tz || 'America/Toronto';
+		// Every time is shown in Eastern Time (Toronto), whatever the visitor's own zone.
+		return 'America/Toronto';
 	}
 
 	function fmt(key, tz, opts) {
@@ -141,7 +139,7 @@
 			var parts = new Intl.DateTimeFormat('en', { timeZone: state.tz, timeZoneName: 'short' }).formatToParts(new Date(iso));
 			parts.forEach(function (x) { if (x.type === 'timeZoneName') { abbr = x.value; } });
 		} catch (e) { abbr = ''; }
-		return state.tz.replace(/_/g, ' ') + (abbr ? ' (' + abbr + ')' : '');
+		return 'Eastern Time (Toronto)' + (abbr ? ', ' + abbr : '');
 	}
 
 	function build() {
@@ -315,7 +313,7 @@
 		var parts = [cfg.planName || 'Monthly Speaking Plan', cfg.durationLabel || (cfg.duration + ' minutes')];
 		if (money()) { parts.push(money()); }
 		els.slots.appendChild(el('p', { 'class': 'fwh-sb-note' }, parts.join(' · ')));
-		els.slots.appendChild(el('p', { 'class': 'fwh-sb-note' }, 'First session on ' + dateLabel(state.day) + ' (Toronto date). Times shown in your time zone: ' + zoneName(list[0].utc) + '.'));
+		els.slots.appendChild(el('p', { 'class': 'fwh-sb-note' }, 'First session on ' + dateLabel(state.day) + '. All times are shown in ' + zoneName(list[0].utc) + '.'));
 		// Group long lists into Morning / Afternoon / Evening so a time is quick to find.
 		var groups = [];
 		list.forEach(function (e) {
@@ -406,7 +404,7 @@
 			['Start date', dateLabel(pv.start)],
 			['End date', dateLabel(pv.end)],
 			['Sessions', pv.count + ' (Monday to Saturday, ' + (cfg.durationLabel || (cfg.duration + ' minutes')) + ' each)'],
-			['Your time', timeLabel(pv.sessions[0], state.tz) + ', ' + zoneName(pv.sessions[0])],
+			['Time', timeLabel(pv.sessions[0], state.tz) + ', ' + zoneName(pv.sessions[0])],
 			['Price', money() ? money() + ' (one payment for the whole plan)' : 'One payment']
 		];
 		var dl = el('dl', { 'class': 'fwh-sb-sumlist' });

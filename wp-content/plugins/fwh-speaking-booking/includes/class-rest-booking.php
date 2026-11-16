@@ -87,7 +87,7 @@ class Rest_Booking {
 		if ( ! preg_match( '/^\+\d[\d\s\-()]{6,19}$/', $phone ) ) {
 			return $this->error( 'fwh_sb_invalid', __( 'Please enter your phone number starting with the country code.', 'fwh-speaking-booking' ), 400 );
 		}
-		if ( ! Time::valid_zone( $tz ) ) {
+		if ( 'America/Toronto' !== $tz ) { // Eastern Time only.
 			return $this->error( 'fwh_sb_invalid', __( 'Unrecognised time zone.', 'fwh-speaking-booking' ), 400 );
 		}
 		if ( ! Time::valid_date( $start ) || ! Time::valid_time( $time ) ) {
