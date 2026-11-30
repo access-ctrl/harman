@@ -19,6 +19,8 @@ class Admin_Menu {
 	private Admin_Bookings $bookings;
 	private Admin_My_Sessions $my_sessions;
 	private Admin_My_Schedule $my_schedule;
+	private Admin_Assign_Test $assign;
+	private Admin_My_Tests $my_tests;
 
 	public function init(): void {
 		$this->settings = new Admin_Settings();
@@ -28,6 +30,9 @@ class Admin_Menu {
 		$this->bookings    = new Admin_Bookings();
 		$this->my_sessions = new Admin_My_Sessions();
 		$this->my_schedule = new Admin_My_Schedule();
+		$this->assign      = new Admin_Assign_Test();
+		$this->my_tests    = new Admin_My_Tests();
+		$this->assign->init();
 		$this->bookings->init();
 		$this->my_schedule->init();
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue' ) );
@@ -64,6 +69,8 @@ class Admin_Menu {
 		add_menu_page( __( 'My Sessions', 'fwh-speaking-booking' ), __( 'My Sessions', 'fwh-speaking-booking' ), 'fwh_sb_trainer', Trainer_Access::SESSIONS, array( $this->my_sessions, 'render' ), 'dashicons-calendar-alt', 56 );
 		add_submenu_page( Trainer_Access::SESSIONS, __( 'My Sessions', 'fwh-speaking-booking' ), __( 'My Sessions', 'fwh-speaking-booking' ), 'fwh_sb_trainer', Trainer_Access::SESSIONS, array( $this->my_sessions, 'render' ) );
 		add_submenu_page( Trainer_Access::SESSIONS, __( 'My Schedule', 'fwh-speaking-booking' ), __( 'My Schedule', 'fwh-speaking-booking' ), 'fwh_sb_trainer', Trainer_Access::SCHEDULE, array( $this->my_schedule, 'render' ) );
+		add_submenu_page( 'fwh-sb', __( 'Assign Test', 'fwh-speaking-booking' ), __( 'Assign Test', 'fwh-speaking-booking' ), 'fwh_sb_manage', Admin_Assign_Test::PAGE, array( $this->assign, 'render' ) );
+		add_submenu_page( Trainer_Access::SESSIONS, __( 'Assigned Tests', 'fwh-speaking-booking' ), __( 'Assigned Tests', 'fwh-speaking-booking' ), 'fwh_sb_trainer', Admin_My_Tests::PAGE, array( $this->my_tests, 'render' ) );
 		add_submenu_page( 'fwh-sb', __( 'Diagnostics', 'fwh-speaking-booking' ), __( 'Diagnostics', 'fwh-speaking-booking' ), 'fwh_sb_manage', 'fwh-sb-diagnostics', array( $this->diagnostics, 'render' ) );
 	}
 }

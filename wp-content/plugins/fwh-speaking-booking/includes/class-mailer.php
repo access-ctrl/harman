@@ -11,6 +11,11 @@ defined( 'ABSPATH' ) || exit;
 
 class Mailer {
 
+	/** Render a template for other classes (same folder, same escaping rules). */
+	public static function render_public( string $template, array $vars ): string {
+		return self::render( $template, $vars );
+	}
+
 	private static function render( string $template, array $vars ): string {
 		$file = FWH_SB_DIR . 'templates/' . $template . '.php';
 		if ( ! is_readable( $file ) ) {
