@@ -77,7 +77,7 @@ class Admin_Settings {
 		settings_fields( 'fwh_sb_settings_group' );
 
 		echo '<h2>' . esc_html__( 'Session', 'fwh-speaking-booking' ) . '</h2><table class="form-table" role="presentation">';
-		echo '<tr><th scope="row"><label for="fwh_sb_assign_tests">' . esc_html__( 'Tests to assign', 'fwh-speaking-booking' ) . '</label></th><td><textarea id="fwh_sb_assign_tests" name="' . esc_attr( Settings::OPTION ) . '[assign_tests]" rows="3" class="regular-text">' . esc_textarea( (string) $s['assign_tests'] ) . '</textarea><p class="description">' . esc_html__( 'One test name per line. These appear in the Assign Test page. Default: Test 101.', 'fwh-speaking-booking' ) . '</p></td></tr>';
+		echo '<tr><th scope="row"><label for="fwh_sb_assign_tests">' . esc_html__( 'Tests to assign', 'fwh-speaking-booking' ) . '</label></th><td><textarea id="fwh_sb_assign_tests" name="' . esc_attr( Settings::OPTION ) . '[assign_tests]" rows="3" class="regular-text">' . esc_textarea( (string) $s['assign_tests'] ) . '</textarea><p class="description">' . esc_html__( 'Optional. One name per line for the Assign Test dropdown. Leave blank to offer the plan itself (its name above).', 'fwh-speaking-booking' ) . '</p></td></tr>';
 		$this->field( 'plan_name', __( 'Plan name', 'fwh-speaking-booking' ) );
 		$this->field( 'plan_price', __( 'Plan price', 'fwh-speaking-booking' ), 'text', __( 'One flat price for the whole plan, in major units, e.g. 199.00', 'fwh-speaking-booking' ) );
 		$this->field( 'plan_days', __( 'Plan duration (days)', 'fwh-speaking-booking' ), 'number', __( 'Calendar days from the start date. 30 gives 25 or 26 sessions (Monday to Saturday).', 'fwh-speaking-booking' ) );

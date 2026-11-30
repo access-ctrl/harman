@@ -24,7 +24,7 @@ class Settings {
 
 	public static function defaults(): array {
 		return array(
-			'assign_tests'         => 'Test 101',
+			'assign_tests'         => '',
 			'plan_name'            => 'Monthly Speaking Plan',
 			'plan_days'            => 30,
 			'plan_price'           => '',
@@ -113,7 +113,7 @@ class Settings {
 		}
 		if ( isset( $input['assign_tests'] ) ) { // One test name per line, for the Assign Test page.
 			$lines = array_filter( array_map( static fn( $l ) => mb_substr( sanitize_text_field( $l ), 0, 100 ), preg_split( '/\r\n|\r|\n/', (string) wp_unslash( $input['assign_tests'] ) ) ?: array() ) );
-			$out['assign_tests'] = $lines ? implode( "\n", array_slice( array_values( array_unique( $lines ) ), 0, 30 ) ) : 'Test 101';
+			$out['assign_tests'] = $lines ? implode( "\n", array_slice( array_values( array_unique( $lines ) ), 0, 30 ) ) : '';
 		}
 		if ( isset( $input['duration_label'] ) ) { // Text shown to students instead of "N minutes", e.g. "15-20 minutes".
 			$out['duration_label'] = mb_substr( sanitize_text_field( wp_unslash( $input['duration_label'] ) ), 0, 40 );

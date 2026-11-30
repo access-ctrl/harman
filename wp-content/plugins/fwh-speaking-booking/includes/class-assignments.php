@@ -15,7 +15,7 @@ class Assignments {
 		return Schema::table( 'assignments' );
 	}
 
-	/** @return array<string,string> key => name. One per line in Settings, default "Test 101". */
+	/** @return array<string,string> key => name. One per line in Settings; when empty, the plugin's own plan (its name from Settings). */
 	public static function tests(): array {
 		$out = array();
 		foreach ( preg_split( '/\r\n|\r|\n/', (string) Settings::get( 'assign_tests' ) ) ?: array() as $line ) {
@@ -24,7 +24,11 @@ class Assignments {
 				$out[ sanitize_title( $name ) ] = $name;
 			}
 		}
-		return apply_filters( 'fwh_sb_assignable_tests', $out ?: array( 'test-101' => 'Test 101' ) );
+		if ( ! $out ) {
+			$plan = trim( (string) Settings::get( 'plan_name' ) );
+			$out  = array( sanitize_title( '' !== $plan ? $plan : 'speaking-plan' ) => '' !== $plan ? $plan : 'Speaking Plan' );
+		}
+		return apply_filters( 'fwh_sb_assignable_tests', $out );
 	}
 
 	/**
