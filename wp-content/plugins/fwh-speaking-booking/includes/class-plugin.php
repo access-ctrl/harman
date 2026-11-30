@@ -27,6 +27,7 @@ class Plugin {
 		( new Cron() )->init();
 		( new Meet_Service() )->init();
 		( new Trainer_Access() )->init();
+		Test_Access::init();
 		( new Shortcode() )->init();
 		( new Rest_Config() )->init();
 		( new Topbar() )->init();

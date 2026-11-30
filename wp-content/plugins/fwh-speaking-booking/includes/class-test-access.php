@@ -14,6 +14,23 @@ class Test_Access {
 
 	public const META  = 'fwh_sb_test_access';
 	public const ROLE  = 'fwh_sb_student';
+	/** Set on a student account created by an assignment; cleared when the student sets their own password. */
+	public const NEEDS_PASSWORD = 'fwh_sb_needs_password';
+
+	public static function init(): void {
+		add_action( 'after_password_reset', array( self::class, 'password_set' ) );
+		add_action( 'profile_update', static function ( $user_id, $old, $data ) {
+			if ( isset( $data['user_pass'] ) && $data['user_pass'] !== ( $old->user_pass ?? '' ) ) {
+				delete_user_meta( (int) $user_id, self::NEEDS_PASSWORD );
+			}
+		}, 10, 3 );
+	}
+
+	public static function password_set( $user ): void {
+		if ( $user instanceof \WP_User ) {
+			delete_user_meta( $user->ID, self::NEEDS_PASSWORD );
+		}
+	}
 
 	/** @return string[] Test keys the user may open. */
 	public static function keys( int $user_id ): array {

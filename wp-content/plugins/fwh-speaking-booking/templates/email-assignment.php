@@ -26,7 +26,11 @@ defined( 'ABSPATH' ) || exit;
 <?php if ( '' !== $reset ) : ?>
 <p style="margin:24px 0;"><a href="<?php echo esc_url( $reset ); ?>" style="background:#1a1a1a;color:#fff;text-decoration:none;padding:12px 24px;border-radius:6px;display:inline-block;">Set your password</a></p>
 <?php endif; ?>
+<?php if ( '' !== $reset ) : ?>
 <p style="font-size:14px;">Then log in here: <a href="<?php echo esc_url( $login ); ?>"><?php echo esc_html( $login ); ?></a></p>
+<?php else : ?>
+<p style="font-size:14px;">Log in with your existing password here: <a href="<?php echo esc_url( $login ); ?>"><?php echo esc_html( $login ); ?></a>. If you have forgotten it, use "Lost your password?" on that page.</p>
+<?php endif; ?>
 <?php if ( '' !== $contact ) : ?>
 <p style="font-size:14px;">Questions? Contact <a href="mailto:<?php echo esc_attr( $contact ); ?>"><?php echo esc_html( $contact ); ?></a>.</p>
 <?php endif; ?>

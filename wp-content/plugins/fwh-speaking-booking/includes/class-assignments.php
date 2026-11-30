@@ -84,6 +84,7 @@ class Assignments {
 				}
 				$user_id      = (int) $user_id;
 				$created_user = true;
+				update_user_meta( $user_id, Test_Access::NEEDS_PASSWORD, 1 );
 			}
 			$ok = $wpdb->insert(
 				self::t(),
@@ -163,8 +164,13 @@ class Assignments {
 			return false;
 		}
 		$trainer = Repo::trainer( (int) $a->trainer_id );
-		$key     = get_password_reset_key( $u );
-		$reset   = is_wp_error( $key ) ? '' : network_site_url( 'wp-login.php?action=rp&key=' . rawurlencode( $key ) . '&login=' . rawurlencode( $u->user_login ), 'login' );
+		// Only a student who has not set a password yet gets a link. WordPress keeps one reset key per account, so
+		// issuing a new one for everyone would break the link in an earlier email (and nag students who already have a password).
+		$reset = '';
+		if ( get_user_meta( $u->ID, Test_Access::NEEDS_PASSWORD, true ) ) {
+			$key   = get_password_reset_key( $u );
+			$reset = is_wp_error( $key ) ? '' : network_site_url( 'wp-login.php?action=rp&key=' . rawurlencode( $key ) . '&login=' . rawurlencode( $u->user_login ), 'login' );
+		}
 		$at      = ( new \DateTimeImmutable( $a->start_utc, Time::utc() ) )->setTimezone( Time::toronto() );
 		$html    = Mailer::render_public(
 			'email-assignment',
