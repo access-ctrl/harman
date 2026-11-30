@@ -44,6 +44,11 @@ class Assignments {
 			if ( ! in_array( $tid, Plan::eligible_trainers( $d['date'], $d['time'], array( 'trainer_id' => $tid ) ), true ) ) {
 				$ctx   = Plan::context( $d['date'], $d['date'], array( 'trainer_id' => $tid ) );
 				$check = Plan::check( $ctx, $tid, $d['date'], $d['time'] );
+				$avail = Plan::availability( $d['date'], $d['date'], array( 'trainer_id' => $tid ) );
+				$times = isset( $avail[ $d['date'] ] ) ? array_keys( $avail[ $d['date'] ] ) : array();
+				if ( $times && ! in_array( $d['time'], $times, true ) ) {
+					return new \WP_Error( 'fwh_sb_slot', sprintf( /* translators: %s: list of times */ __( 'That start time is not one of this trainer\'s slot times. Times available that day (Toronto): %s.', 'fwh-speaking-booking' ), implode( ', ', array_slice( $times, 0, 12 ) ) ) );
+				}
 				$why   = ! $check['ok'] && '' !== $check['fail_date']
 					? sprintf( /* translators: 1: date, 2: reason */ __( 'That trainer cannot take the whole plan at that time: %1$s: %2$s.', 'fwh-speaking-booking' ), Time::pretty_date( $check['fail_date'] ), $check['reason'] )
 					: __( 'That trainer cannot take the whole plan at that time. Check the trainer hours and the start date.', 'fwh-speaking-booking' );
