@@ -113,9 +113,7 @@ class Meet_Service {
 		if ( '' === $link ) {
 			return 'Meet link still pending';
 		}
-		if ( 'test' !== $b->kind ) {
-			self::reconcile_instances( $b, $conn, $event_id );
-		}
+		self::reconcile_instances( $b, $conn, $event_id );
 		self::finish( $b, $link, $owner, $trainer );
 		return true;
 	}
@@ -143,6 +141,7 @@ class Meet_Service {
 			'description'    => "Booking ref: {$b->ref}",
 			'start'          => array( 'dateTime' => Time::utc_to_toronto( $first->start_utc, 'Y-m-d\TH:i:s' ), 'timeZone' => 'America/Toronto' ),
 			'end'            => array( 'dateTime' => Time::utc_to_toronto( $first->end_utc, 'Y-m-d\TH:i:s' ), 'timeZone' => 'America/Toronto' ),
+			'recurrence'     => array( 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA;UNTIL=' . $until ),
 			'attendees'      => $attendees,
 			'conferenceData' => array(
 				'createRequest' => array(
@@ -151,10 +150,6 @@ class Meet_Service {
 				),
 			),
 		);
-		// A single test is one plain event; a plan is one recurring event Monday to Saturday.
-		if ( ! $is_test ) {
-			$body['recurrence'] = array( 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA;UNTIL=' . $until );
-		}
 		return $body;
 	}
 

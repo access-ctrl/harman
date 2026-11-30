@@ -117,11 +117,19 @@ class Mailer {
 	private static function send_test_emails( object $b ): bool {
 		$trainer = Repo::trainer( (int) $b->trainer_id );
 		$headers = array( 'Content-Type: text/html; charset=UTF-8' );
-		$vars    = array(
+		$rows = array();
+		foreach ( Bookings::sessions_of( (int) $b->id ) as $se ) {
+			if ( 'cancelled' !== $se->status ) {
+				$rows[] = array( 'seq' => (int) $se->seq, 'date' => Time::utc_to_toronto( $se->start_utc, 'D, j M Y' ), 'time' => Time::utc_to_toronto( $se->start_utc, 'g:i A T' ) );
+			}
+		}
+		$vars = array(
 			'b'       => $b,
 			'trainer' => $trainer ? $trainer->name : '',
-			'date'    => Time::utc_to_toronto( $b->start_utc, 'l, j F Y' ),
-			'time'    => Time::utc_to_toronto( $b->start_utc, 'g:i A' ) . ' (Eastern Time, Toronto, ' . Time::utc_to_toronto( $b->start_utc, 'T' ) . ')',
+			'start'   => Time::pretty_date( (string) $b->plan_start_date ),
+			'end'     => Time::pretty_date( (string) $b->plan_end_date ),
+			'count'   => count( $rows ),
+			'rows'    => $rows,
 			'contact' => (string) Settings::get( 'contact_email' ),
 		);
 		$ok = true;

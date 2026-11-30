@@ -2,7 +2,7 @@
 /**
  * Tests assigned to in-house students by an administrator (no payment, no student account).
  *
- * An assigned test is one booking (kind "test", already paid, one session) so it reuses everything a booking has:
+ * An assigned test is one booking (kind "test", already paid, one session a day Mon-Sat for the plan length) so it reuses everything a booking has:
  * the trainer's calendar event with a Google Meet link, the emails, the Bookings list, the trainer's My Sessions,
  * cancel and "Retry Meet link".
  *
@@ -16,9 +16,9 @@ defined( 'ABSPATH' ) || exit;
 class Assignments {
 
 	/**
-	 * Assign a test: one booking with one session, then the normal Meet and email flow runs.
+	 * Assign a test: a full plan of sessions (no payment), then the normal Meet and email flow runs.
 	 *
-	 * @param array $d email, name, date (Toronto Y-m-d), time (Toronto H:i), trainer_id.
+	 * @param array $d email, name, start date (Toronto Y-m-d), time (Toronto H:i), trainer_id.
 	 * @return array|\WP_Error [ 'id' => int, 'ref' => string ]
 	 */
 	public static function create( array $d ) {
@@ -27,16 +27,9 @@ class Assignments {
 		if ( ! $trainer || ! $trainer->active ) {
 			return new \WP_Error( 'fwh_sb_trainer', __( 'Please choose an active trainer.', 'fwh-speaking-booking' ) );
 		}
-		$start = Time::toronto_to_utc( $d['date'], $d['time'] );
-		if ( ! $start ) {
+		if ( ! Time::valid_date( $d['date'] ) || ! Time::valid_time( $d['time'] ) ) {
 			return new \WP_Error( 'fwh_sb_when', __( 'Please enter a valid date and time.', 'fwh-speaking-booking' ) );
 		}
-		$end = ( new \DateTimeImmutable( $start, Time::utc() ) )->modify( '+' . max( 5, (int) Settings::get( 'duration' ) ) . ' minutes' )->format( Time::FORMAT );
-		$now = Time::now_utc();
-		if ( $start <= $now ) {
-			return new \WP_Error( 'fwh_sb_past', __( 'Please choose a date and time in the future.', 'fwh-speaking-booking' ) );
-		}
-
 		$tid  = (int) $trainer->id;
 		$lock = 'fwh_sb_trainer_' . $tid;
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $lock ) ) ) {
@@ -44,46 +37,58 @@ class Assignments {
 		}
 		$id = 0;
 		try {
-			$st = Schema::table( 'sessions' );
-			$bk = Schema::table( 'bookings' );
-			// The trainer must be free (booked or held sessions both count).
-			$busy = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$st} WHERE trainer_id = %d AND status IN ('held','booked') AND start_utc < %s AND end_utc > %s", $tid, $end, $start ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			if ( $busy ) {
-				return new \WP_Error( 'fwh_sb_busy_trainer', __( 'That trainer already has a session at that time.', 'fwh-speaking-booking' ) );
+			$bk  = Schema::table( 'bookings' );
+			$st  = Schema::table( 'sessions' );
+			$now = Time::now_utc();
+			// Same rules as a paid plan: every session date must fit this trainer's hours and be free.
+			if ( ! in_array( $tid, Plan::eligible_trainers( $d['date'], $d['time'], array( 'trainer_id' => $tid ) ), true ) ) {
+				$ctx   = Plan::context( $d['date'], $d['date'], array( 'trainer_id' => $tid ) );
+				$check = Plan::check( $ctx, $tid, $d['date'], $d['time'] );
+				$why   = ! $check['ok'] && '' !== $check['fail_date']
+					? sprintf( /* translators: 1: date, 2: reason */ __( 'That trainer cannot take the whole plan at that time: %1$s: %2$s.', 'fwh-speaking-booking' ), Time::pretty_date( $check['fail_date'] ), $check['reason'] )
+					: __( 'That trainer cannot take the whole plan at that time. Check the trainer hours and the start date.', 'fwh-speaking-booking' );
+				return new \WP_Error( 'fwh_sb_busy_trainer', $why );
 			}
-			// The same student cannot have two tests at the same time.
-			$dup = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$bk} WHERE kind = 'test' AND status = 'paid' AND student_email = %s AND start_utc = %s", $d['email'], $start ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$sessions = Plan::preview( $d['date'], $d['time'] );
+			if ( ! $sessions ) {
+				return new \WP_Error( 'fwh_sb_when', __( 'Please choose a valid start date and time.', 'fwh-speaking-booking' ) );
+			}
+			$first = $sessions[0];
+			$last  = $sessions[ count( $sessions ) - 1 ];
+			$dup   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$bk} WHERE kind = 'test' AND status = 'paid' AND student_email = %s AND plan_start_date = %s AND slot_time = %s", $d['email'], $first['date'], $d['time'] . ':00' ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			if ( $dup ) {
-				return new \WP_Error( 'fwh_sb_dup', __( 'This student already has a test at that date and time.', 'fwh-speaking-booking' ) );
+				return new \WP_Error( 'fwh_sb_dup', __( 'This student already has a test starting on that date at that time.', 'fwh-speaking-booking' ) );
 			}
-			$date = $d['date'];
+			$plan_end = ( new \DateTimeImmutable( $first['date'], Time::utc() ) )->modify( '+' . ( Settings::plan_days() - 1 ) . ' days' )->format( 'Y-m-d' );
 			$wpdb->query( 'START TRANSACTION' );
 			$ok = $wpdb->insert(
 				$bk,
 				array(
 					'ref'             => 'TMP' . wp_generate_password( 14, false ),
 					'trainer_id'      => $tid,
-					'start_utc'       => $start,
-					'end_utc'         => $end,
+					'start_utc'       => $first['start_utc'],
+					'end_utc'         => $last['end_utc'],
 					'status'          => 'paid',
 					'student_name'    => $d['name'],
 					'student_email'   => $d['email'],
 					'student_tz'      => 'America/Toronto',
 					'amount'          => 0,
 					'currency'        => '',
-					'plan_start_date' => $date,
-					'plan_end_date'   => $date,
+					'plan_start_date' => $first['date'],
+					'plan_end_date'   => $plan_end,
 					'slot_time'       => $d['time'] . ':00',
-					'sessions_count'  => 1,
+					'sessions_count'  => count( $sessions ),
 					'kind'            => 'test',
 					'created_utc'     => $now,
 					'updated_utc'     => $now,
 				)
 			);
 			$id = $ok ? (int) $wpdb->insert_id : 0;
-			if ( $id ) {
-				$ok = $wpdb->insert( $st, array( 'booking_id' => $id, 'trainer_id' => $tid, 'start_utc' => $start, 'end_utc' => $end, 'status' => 'booked', 'seq' => 1 ) );
-				if ( ! $ok ) {
+			foreach ( $sessions as $se ) {
+				if ( ! $id ) {
+					break;
+				}
+				if ( ! $wpdb->insert( $st, array( 'booking_id' => $id, 'trainer_id' => $tid, 'start_utc' => $se['start_utc'], 'end_utc' => $se['end_utc'], 'status' => 'booked', 'seq' => $se['seq'] ) ) ) {
 					$id = 0;
 				}
 			}
