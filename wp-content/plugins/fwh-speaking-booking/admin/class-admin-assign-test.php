@@ -32,7 +32,8 @@ class Admin_Assign_Test {
 		$name  = $g( 'student_name' );
 		$date  = $g( 'date' );
 		$time  = $g( 'time' );
-		$test  = sanitize_key( $g( 'test' ) );
+		$tests = array_keys( Assignments::tests() );
+		$test  = (string) reset( $tests );
 		$tid   = isset( $_POST['trainer_id'] ) ? absint( $_POST['trainer_id'] ) : 0;
 
 		$error = '';
@@ -78,11 +79,6 @@ class Admin_Assign_Test {
 		echo '<input type="hidden" name="action" value="fwh_sb_assign_test">';
 		echo '<tr><th scope="row"><label for="fwh_sb_a_email">' . esc_html__( 'Student email', 'fwh-speaking-booking' ) . '</label></th><td><input type="email" id="fwh_sb_a_email" name="student_email" class="regular-text" required maxlength="190" autocomplete="off"></td></tr>';
 		echo '<tr><th scope="row"><label for="fwh_sb_a_name">' . esc_html__( 'Student name', 'fwh-speaking-booking' ) . '</label></th><td><input type="text" id="fwh_sb_a_name" name="student_name" class="regular-text" required maxlength="190" autocomplete="off"></td></tr>';
-		echo '<tr><th scope="row"><label for="fwh_sb_a_test">' . esc_html__( 'Test', 'fwh-speaking-booking' ) . '</label></th><td><select id="fwh_sb_a_test" name="test">';
-		foreach ( Assignments::tests() as $key => $label ) {
-			printf( '<option value="%s">%s</option>', esc_attr( $key ), esc_html( $label ) );
-		}
-		echo '</select></td></tr>';
 		echo '<tr><th scope="row"><label for="fwh_sb_a_date">' . esc_html__( 'Date', 'fwh-speaking-booking' ) . '</label></th><td><input type="date" id="fwh_sb_a_date" name="date" required></td></tr>';
 		echo '<tr><th scope="row"><label for="fwh_sb_a_time">' . esc_html__( 'Time', 'fwh-speaking-booking' ) . '</label></th><td><input type="time" id="fwh_sb_a_time" name="time" required> <span class="description">' . esc_html__( 'Toronto time', 'fwh-speaking-booking' ) . '</span></td></tr>';
 		echo '<tr><th scope="row"><label for="fwh_sb_a_trainer">' . esc_html__( 'Trainer', 'fwh-speaking-booking' ) . '</label></th><td><select id="fwh_sb_a_trainer" name="trainer_id" required><option value="">' . esc_html__( 'Choose a trainer', 'fwh-speaking-booking' ) . '</option>';
