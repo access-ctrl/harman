@@ -173,7 +173,8 @@ class Admin_Bookings {
 			$list   = $sessions[ (int) $b->id ] ?? array();
 			$booked = count( array_filter( $list, static fn( $x ) => 'booked' === $x->status ) );
 			echo '<tr><td>' . esc_html( $b->ref ) . '</td><td>' . esc_html( $b->student_name ) . '</td><td>' . esc_html( $b->student_email ) . '</td><td>' . esc_html( $b->student_phone ) . '</td><td>' . esc_html( (string) $b->trainer_name ) . '</td>';
-			echo '<td>' . esc_html( Time::pretty_date( (string) $b->plan_start_date ) . ' to ' . Time::pretty_date( (string) $b->plan_end_date ) ) . '<br><small>' . esc_html( substr( (string) $b->slot_time, 0, 5 ) ) . ' Toronto</small></td>';
+			$is_test = 'test' === $b->kind;
+			echo '<td>' . ( $is_test ? '<strong>' . esc_html__( 'Assigned test', 'fwh-speaking-booking' ) . '</strong><br>' . esc_html( Time::pretty_date( (string) $b->plan_start_date ) ) : esc_html( Time::pretty_date( (string) $b->plan_start_date ) . ' to ' . Time::pretty_date( (string) $b->plan_end_date ) ) ) . '<br><small>' . esc_html( substr( (string) $b->slot_time, 0, 5 ) ) . ' Toronto</small></td>';
 			echo '<td>' . esc_html( sprintf( '%d of %d', $booked, (int) $b->sessions_count ) ) . '</td><td>' . esc_html( ucfirst( $b->status ) ) . '</td><td>';
 			echo $b->meet_link ? '<a target="_blank" rel="noopener noreferrer" href="' . esc_url( $b->meet_link ) . '">' . esc_html__( 'Open', 'fwh-speaking-booking' ) . '</a>' : '&mdash;'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
 			echo '</td><td>' . esc_html( $b->meet_status );
@@ -185,10 +186,10 @@ class Admin_Bookings {
 			}
 			echo '</td><td>';
 			if ( in_array( $b->status, array( 'paid', 'held' ), true ) ) {
-				echo $this->action_form( 'fwh_sb_cancel_booking', 'fwh_sb_cancel_booking', (int) $b->id, __( 'Cancel plan', 'fwh-speaking-booking' ), __( 'Cancel the whole plan? Every remaining session is cancelled and the calendar event is deleted. No email is sent.', 'fwh-speaking-booking' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in action_form().
+				echo $this->action_form( 'fwh_sb_cancel_booking', 'fwh_sb_cancel_booking', (int) $b->id, $is_test ? __( 'Cancel test', 'fwh-speaking-booking' ) : __( 'Cancel plan', 'fwh-speaking-booking' ), $is_test ? __( 'Cancel this test? The calendar event is deleted. No email is sent.', 'fwh-speaking-booking' ) : __( 'Cancel the whole plan? Every remaining session is cancelled and the calendar event is deleted. No email is sent.', 'fwh-speaking-booking' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in action_form().
 			}
 			echo '</td></tr>';
-			if ( $list ) {
+			if ( $list && ! $is_test ) {
 				echo '<tr class="fwh-sb-sessions-row"><td colspan="11"><details><summary>' . esc_html( sprintf( /* translators: 1: ref, 2: number of sessions */ __( 'Sessions of %1$s (%2$d)', 'fwh-speaking-booking' ), $b->ref, count( $list ) ) ) . '</summary>';
 				echo '<table class="widefat striped" style="max-width:640px;margin:8px 0"><thead><tr><th>#</th><th>Date (Toronto)</th><th>Time</th><th>Status</th><th></th></tr></thead><tbody>';
 				foreach ( $list as $x ) {

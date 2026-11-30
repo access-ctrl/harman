@@ -54,7 +54,7 @@ class Trainer_Access {
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- routing only.
 		$page = isset( $_GET['page'] ) ? sanitize_key( $_GET['page'] ) : '';
-		if ( 'admin.php' === $pagenow && in_array( $page, array( self::SESSIONS, self::SCHEDULE, Admin_My_Tests::PAGE ), true ) ) {
+		if ( 'admin.php' === $pagenow && in_array( $page, array( self::SESSIONS, self::SCHEDULE ), true ) ) {
 			return;
 		}
 		wp_safe_redirect( self::sessions_url() );

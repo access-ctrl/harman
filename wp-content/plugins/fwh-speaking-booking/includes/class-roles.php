@@ -27,9 +27,6 @@ class Roles {
 				)
 			);
 		}
-		if ( ! get_role( Test_Access::ROLE ) ) {
-			add_role( Test_Access::ROLE, __( 'Student', 'fwh-speaking-booking' ), array( 'read' => true ) );
-		}
 		if ( ! get_role( 'fwh_sb_trainer' ) ) {
 			add_role(
 				'fwh_sb_trainer',

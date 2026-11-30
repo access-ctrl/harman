@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Schema {
 
-	public const DB_VERSION = '3';
+	public const DB_VERSION = '4';
 
 	public static function table( string $name ): string {
 		global $wpdb;
@@ -100,6 +100,7 @@ class Schema {
   plan_end_date date DEFAULT NULL,
   slot_time time DEFAULT NULL,
   sessions_count int(11) NOT NULL DEFAULT 0,
+  kind varchar(10) NOT NULL DEFAULT 'plan',
   created_utc datetime NOT NULL,
   updated_utc datetime NOT NULL,
   PRIMARY KEY  (id),
@@ -123,24 +124,6 @@ class Schema {
   PRIMARY KEY  (id),
   KEY trainer_start (trainer_id,start_utc),
   KEY booking_id (booking_id)
-) {$c};"
-		);
-
-		$t = self::table( 'assignments' );
-		dbDelta(
-			"CREATE TABLE {$t} (
-  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
-  user_id bigint(20) unsigned NOT NULL,
-  test_key varchar(64) NOT NULL,
-  test_name varchar(190) NOT NULL DEFAULT '',
-  trainer_id bigint(20) unsigned NOT NULL,
-  start_utc datetime NOT NULL,
-  status varchar(10) NOT NULL DEFAULT 'assigned',
-  created_by bigint(20) unsigned NOT NULL DEFAULT 0,
-  created_utc datetime NOT NULL,
-  PRIMARY KEY  (id),
-  KEY user_test (user_id,test_key,start_utc),
-  KEY trainer_start (trainer_id,start_utc)
 ) {$c};"
 		);
 

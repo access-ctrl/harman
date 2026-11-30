@@ -32,8 +32,6 @@ class Admin_Assign_Test {
 		$name  = $g( 'student_name' );
 		$date  = $g( 'date' );
 		$time  = $g( 'time' );
-		$tests = array_keys( Assignments::tests() );
-		$test  = (string) reset( $tests );
 		$tid   = isset( $_POST['trainer_id'] ) ? absint( $_POST['trainer_id'] ) : 0;
 
 		$error = '';
@@ -48,13 +46,12 @@ class Admin_Assign_Test {
 			Notice::add( 'error', $error );
 			Notice::redirect( self::PAGE );
 		}
-		$res = Assignments::create( array( 'email' => $email, 'name' => $name, 'test_key' => $test, 'date' => $date, 'time' => $time, 'trainer_id' => $tid ) );
+		$res = Assignments::create( array( 'email' => $email, 'name' => $name, 'date' => $date, 'time' => $time, 'trainer_id' => $tid ) );
 		if ( is_wp_error( $res ) ) {
 			Notice::add( 'error', $res->get_error_message() );
 			Notice::redirect( self::PAGE );
 		}
-		$msg = $res['created_user'] ? __( 'Test assigned. A new student account was created and the student was emailed a link to set their password.', 'fwh-speaking-booking' ) : __( 'Test assigned to the existing student account. The student was emailed.', 'fwh-speaking-booking' );
-		Notice::add( $res['emailed'] ? 'success' : 'error', $res['emailed'] ? $msg : $msg . ' ' . __( 'The email could not be sent: check the site mail (SMTP) setup.', 'fwh-speaking-booking' ) );
+		Notice::add( 'success', sprintf( /* translators: %s: booking reference */ __( 'Test assigned (%s). The Google Meet link is being created; the student and trainer are emailed once it is ready. Check the Bookings page for its status.', 'fwh-speaking-booking' ), $res['ref'] ) );
 		Notice::redirect( self::PAGE );
 	}
 
@@ -71,7 +68,7 @@ class Admin_Assign_Test {
 		}
 		echo '<div class="wrap fwh-sb-admin"><h1>' . esc_html__( 'Assign Test', 'fwh-speaking-booking' ) . '</h1>';
 		Notice::render();
-		echo '<p class="description">' . esc_html__( 'For in-house students who do not pay online. Date and time are Toronto time (Eastern Time). If the email has no account, one is created and the student gets a link to set their password.', 'fwh-speaking-booking' ) . '</p>';
+		echo '<p class="description">' . esc_html__( 'For in-house students who do not pay online. Date and time are Toronto time (Eastern Time). The student gets an email with the Google Meet link. No account or password is needed.', 'fwh-speaking-booking' ) . '</p>';
 
 		$trainers = array_filter( Repo::trainers(), static fn( $t ) => (int) $t->active );
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><table class="form-table" role="presentation">';
@@ -89,15 +86,15 @@ class Admin_Assign_Test {
 		submit_button( __( 'Save', 'fwh-speaking-booking' ) );
 		echo '</form>';
 
-		echo '<h2>' . esc_html__( 'Assignments', 'fwh-speaking-booking' ) . '</h2><table class="widefat striped"><thead><tr><th>' . esc_html__( 'Student', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Test', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Date and time (Toronto)', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Trainer', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Status', 'fwh-speaking-booking' ) . '</th><th></th></tr></thead><tbody>';
+		echo '<h2>' . esc_html__( 'Assignments', 'fwh-speaking-booking' ) . '</h2><table class="widefat striped"><thead><tr><th>' . esc_html__( 'Student', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Meet link', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Date and time (Toronto)', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Trainer', 'fwh-speaking-booking' ) . '</th><th>' . esc_html__( 'Status', 'fwh-speaking-booking' ) . '</th><th></th></tr></thead><tbody>';
 		$rows = Assignments::all();
 		if ( ! $rows ) {
 			echo '<tr><td colspan="6">' . esc_html__( 'No assignments yet.', 'fwh-speaking-booking' ) . '</td></tr>';
 		}
 		foreach ( $rows as $a ) {
-			echo '<tr><td>' . esc_html( (string) $a->student_name ) . '<br><small>' . esc_html( (string) $a->student_email ) . '</small></td><td>' . esc_html( $a->test_name ) . '</td><td>' . esc_html( Time::utc_to_toronto( $a->start_utc, 'D j M Y, H:i' ) ) . '</td><td>' . esc_html( (string) $a->trainer_name ) . '</td><td>' . esc_html( ucfirst( $a->status ) ) . '</td><td>';
-			if ( 'assigned' === $a->status ) {
-				echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'' . esc_js( __( 'Cancel this assignment? The student loses access to the test if they have no other assignment for it.', 'fwh-speaking-booking' ) ) . '\')">';
+			echo '<tr><td>' . esc_html( (string) $a->student_name ) . '<br><small>' . esc_html( (string) $a->student_email ) . '</small></td><td>' . ( $a->meet_link ? '<a target="_blank" rel="noopener noreferrer" href="' . esc_url( $a->meet_link ) . '">' . esc_html__( 'Open', 'fwh-speaking-booking' ) . '</a>' : esc_html( 'ok' === $a->meet_status || 'cancelled' === $a->status ? '-' : ( 'failed' === $a->meet_status ? __( 'Failed: use Retry on the Bookings page', 'fwh-speaking-booking' ) : __( 'Creating...', 'fwh-speaking-booking' ) ) ) ) . '</td><td>' . esc_html( Time::utc_to_toronto( $a->start_utc, 'D j M Y, H:i' ) ) . '</td><td>' . esc_html( (string) $a->trainer_name ) . '</td><td>' . esc_html( ucfirst( 'paid' === $a->status ? 'assigned' : $a->status ) ) . '</td><td>';
+			if ( 'paid' === $a->status ) {
+				echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'' . esc_js( __( 'Cancel this test? The calendar event is deleted. No email is sent.', 'fwh-speaking-booking' ) ) . '\')">';
 				wp_nonce_field( 'fwh_sb_cancel_assignment' );
 				echo '<input type="hidden" name="action" value="fwh_sb_cancel_assignment"><input type="hidden" name="assignment_id" value="' . esc_attr( (string) $a->id ) . '"><button class="button-link button-link-delete">' . esc_html__( 'Cancel', 'fwh-speaking-booking' ) . '</button></form>';
 			}

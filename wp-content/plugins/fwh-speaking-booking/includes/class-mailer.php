@@ -36,6 +36,9 @@ class Mailer {
 		if ( ! $b || empty( $b->meet_link ) || 'ok' !== $b->meet_status ) {
 			return false; // Never email without a Meet link.
 		}
+		if ( 'test' === $b->kind ) {
+			return self::send_test_emails( $b );
+		}
 		$ok = true;
 		$trainer     = Repo::trainer( (int) $b->trainer_id );
 		$coordinator = (string) Settings::get( 'coordinator_email' );
@@ -98,6 +101,42 @@ class Mailer {
 				)
 			);
 			if ( ! wp_mail( $trainer->email, 'New speaking plan: ' . $b->student_name . ' (' . $b->ref . ')', $html, $th ) ) {
+				$ok = false;
+				Log::error( 'Trainer email failed for ' . $b->ref . ' (check the site mail / SMTP setup)' );
+			}
+		}
+		if ( $ok ) {
+			delete_option( self::FAIL_OPTION );
+		} else {
+			update_option( self::FAIL_OPTION, Time::now_utc(), false );
+		}
+		return $ok;
+	}
+
+	/** Emails for an assigned test: the student gets the Meet link, the trainer gets a notice (coordinator in CC). */
+	private static function send_test_emails( object $b ): bool {
+		$trainer = Repo::trainer( (int) $b->trainer_id );
+		$headers = array( 'Content-Type: text/html; charset=UTF-8' );
+		$vars    = array(
+			'b'       => $b,
+			'trainer' => $trainer ? $trainer->name : '',
+			'date'    => Time::utc_to_toronto( $b->start_utc, 'l, j F Y' ),
+			'time'    => Time::utc_to_toronto( $b->start_utc, 'g:i A' ) . ' (Eastern Time, Toronto, ' . Time::utc_to_toronto( $b->start_utc, 'T' ) . ')',
+			'contact' => (string) Settings::get( 'contact_email' ),
+		);
+		$ok = true;
+		if ( ! wp_mail( $b->student_email, 'Your speaking test is scheduled (' . $b->ref . ')', self::render( 'email-assignment', $vars ), $headers ) ) {
+			$ok = false;
+			Log::error( 'Student email failed for ' . $b->ref . ' (check the site mail / SMTP setup)' );
+		}
+		if ( $trainer && is_email( $trainer->email ) ) {
+			$coordinator = (string) Settings::get( 'coordinator_email' );
+			$th          = $headers;
+			if ( is_email( $coordinator ) ) {
+				$th[] = 'Cc: ' . $coordinator;
+			}
+			$vars['show_contact'] = (bool) Settings::get( 'trainer_sees_contact' );
+			if ( ! wp_mail( $trainer->email, 'Speaking test assigned: ' . $b->student_name . ' (' . $b->ref . ')', self::render( 'email-assignment-trainer', $vars ), $th ) ) {
 				$ok = false;
 				Log::error( 'Trainer email failed for ' . $b->ref . ' (check the site mail / SMTP setup)' );
 			}
