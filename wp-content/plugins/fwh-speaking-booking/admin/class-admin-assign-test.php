@@ -79,6 +79,10 @@ class Admin_Assign_Test {
 			Notice::add( 'error', $res->get_error_message() );
 			Notice::redirect( self::PAGE );
 		}
+		if ( ! Google_Tokens::has( $tid ) && ! Google_Tokens::has( 0 ) ) {
+			Notice::add( 'error', sprintf( /* translators: %s: booking reference */ __( 'Test saved (%s), but Google is not connected, so no Meet link can be created and nobody has been emailed. Connect Google (Speaking Booking > Settings), then click "Retry Meet link" on the Bookings page.', 'fwh-speaking-booking' ), $res['ref'] ) );
+			Notice::redirect( self::PAGE );
+		}
 		Notice::add( 'success', sprintf( /* translators: %s: booking reference */ __( 'Test plan assigned (%s). The Google Meet link is being created; the student and trainer are emailed once it is ready. Check the Bookings page for its status.', 'fwh-speaking-booking' ), $res['ref'] ) );
 		Notice::redirect( self::PAGE );
 	}
@@ -99,6 +103,10 @@ class Admin_Assign_Test {
 		echo '<p class="description">' . esc_html__( 'For in-house students who do not pay online. It books the same sessions as the Monthly Speaking Plan: the same time Monday to Saturday from the start date, one trainer, one Meet link. Time is Toronto time (Eastern Time). The student gets an email with the Google Meet link. No account or password is needed.', 'fwh-speaking-booking' ) . '</p>';
 
 		$trainers = array_filter( Repo::trainers(), static fn( $t ) => (int) $t->active );
+		$unconnected = array_filter( $trainers, static fn( $t ) => ! Google_Tokens::has( (int) $t->id ) );
+		if ( $unconnected && ! Google_Tokens::has( 0 ) ) {
+			echo '<div class="notice notice-warning"><p>' . esc_html__( 'Google is not connected for some trainers and there is no fallback connection. A test assigned to those trainers cannot get a Meet link (it will show "Failed" after about 20 minutes of retries). Connect Google first.', 'fwh-speaking-booking' ) . '</p></div>';
+		}
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><table class="form-table" role="presentation">';
 		wp_nonce_field( 'fwh_sb_assign_test' );
 		echo '<input type="hidden" name="action" value="fwh_sb_assign_test">';
@@ -124,7 +132,7 @@ class Admin_Assign_Test {
 			echo '<tr><td colspan="6">' . esc_html__( 'No assignments yet.', 'fwh-speaking-booking' ) . '</td></tr>';
 		}
 		foreach ( $rows as $a ) {
-			echo '<tr><td>' . esc_html( (string) $a->student_name ) . '<br><small>' . esc_html( (string) $a->student_email ) . '</small></td><td>' . ( $a->meet_link ? '<a target="_blank" rel="noopener noreferrer" href="' . esc_url( $a->meet_link ) . '">' . esc_html__( 'Open', 'fwh-speaking-booking' ) . '</a>' : esc_html( 'ok' === $a->meet_status || 'cancelled' === $a->status ? '-' : ( 'failed' === $a->meet_status ? __( 'Failed: use Retry on the Bookings page', 'fwh-speaking-booking' ) : __( 'Creating...', 'fwh-speaking-booking' ) ) ) ) . '</td><td>' . esc_html( Time::pretty_date( (string) $a->plan_start_date ) . ' to ' . Time::pretty_date( (string) $a->plan_end_date ) . ', ' . substr( (string) $a->slot_time, 0, 5 ) . ' (' . (int) $a->sessions_count . ' sessions)' ) . '</td><td>' . esc_html( (string) $a->trainer_name ) . '</td><td>' . esc_html( ucfirst( 'paid' === $a->status ? 'assigned' : $a->status ) ) . '</td><td>';
+			echo '<tr><td>' . esc_html( (string) $a->student_name ) . '<br><small>' . esc_html( (string) $a->student_email ) . '</small></td><td>' . ( $a->meet_link ? '<a target="_blank" rel="noopener noreferrer" href="' . esc_url( $a->meet_link ) . '">' . esc_html__( 'Open', 'fwh-speaking-booking' ) . '</a>' : esc_html( 'ok' === $a->meet_status || 'cancelled' === $a->status ? '-' : ( 'failed' === $a->meet_status ? __( 'Failed: use Retry on the Bookings page', 'fwh-speaking-booking' ) : ( (int) $a->meet_attempts > 0 ? __( 'Retrying (Google problem)...', 'fwh-speaking-booking' ) : __( 'Creating...', 'fwh-speaking-booking' ) ) ) ) ) . '</td><td>' . esc_html( Time::pretty_date( (string) $a->plan_start_date ) . ' to ' . Time::pretty_date( (string) $a->plan_end_date ) . ', ' . substr( (string) $a->slot_time, 0, 5 ) . ' (' . (int) $a->sessions_count . ' sessions)' ) . '</td><td>' . esc_html( (string) $a->trainer_name ) . '</td><td>' . esc_html( ucfirst( 'paid' === $a->status ? 'assigned' : $a->status ) ) . '</td><td>';
 			if ( 'paid' === $a->status ) {
 				echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'' . esc_js( __( 'Cancel this whole test? Every remaining session is cancelled and the calendar event is deleted. No email is sent.', 'fwh-speaking-booking' ) ) . '\')">';
 				wp_nonce_field( 'fwh_sb_cancel_assignment' );
